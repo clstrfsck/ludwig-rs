@@ -459,3 +459,49 @@ fn test_case_invalid_star() {
     let msg = compile_err("*Z");
     assert!(msg.contains("unknown command"), "got: {}", msg);
 }
+
+// --- Count limit ---
+
+fn lead_of(input: &str) -> LeadParam {
+    match &compile_ok(input)[0] {
+        Instruction::SimpleCmd { lead, .. } => *lead,
+        other => panic!("expected SimpleCmd, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_count_at_limit() {
+    assert_eq!(lead_of("65535A"), LeadParam::Pint(65535));
+    assert_eq!(lead_of("+65535A"), LeadParam::Pint(65535));
+    assert_eq!(lead_of("-65535A"), LeadParam::Nint(65535));
+}
+
+#[test]
+fn test_count_too_large() {
+    for input in [
+        "65536A",
+        "+65536A",
+        "-65536A",
+        "99999999999999999999999A",
+        "65536(A)",
+    ] {
+        let msg = compile_err(input);
+        assert!(msg.contains("Count too large"), "{input}: got {msg}");
+    }
+}
+
+#[test]
+fn test_count_leading_zeros() {
+    assert_eq!(lead_of("0000065535A"), LeadParam::Pint(65535));
+}
+
+#[test]
+fn test_invalid_signed_lead() {
+    for input in ["++5A", "+-5A", "-+5A", "5+A"] {
+        let msg = compile_err(input);
+        assert!(
+            msg.contains("Invalid leading parameter"),
+            "{input}: got {msg}"
+        );
+    }
+}

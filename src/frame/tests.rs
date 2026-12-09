@@ -198,6 +198,27 @@ fn test_advance_huge_count_fails_without_overflow() {
 }
 
 #[test]
+fn test_down_huge_count_fails_without_overflow() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\n");
+    frame.set_dot(Position::new(1, 1));
+    assert!(!frame.cmd_down(LeadParam::Pint(usize::MAX)).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 1));
+}
+
+#[test]
+fn test_kill_lines_huge_count_fails_without_overflow() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\n");
+    frame.set_dot(Position::new(1, 0));
+    assert!(
+        !frame
+            .cmd_delete_line(LeadParam::Pint(usize::MAX))
+            .is_success()
+    );
+    assert_eq!(frame.to_string(), "a\nb\nc\n");
+    assert_eq!(frame.dot(), Position::new(1, 0));
+}
+
+#[test]
 fn test_delete() {
     let mut frame: Frame = Frame::from_str(TEST_FRAME_NAME, "hello world\n");
     frame.delete(Position::new(0, 5), Position::new(0, 11));

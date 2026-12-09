@@ -19,6 +19,9 @@ use crate::lead_param::LeadParam;
 use crate::marks::{MarkId, NUMBERED_MARK_RANGE};
 use crate::trail_param::TrailParam;
 
+/// Largest count accepted in a leading parameter or compound repeat count.
+pub const MAX_COUNT: usize = 65535;
+
 /// Compile a Ludwig command string into a [`CompiledCode`] tree.
 ///
 /// # Errors
@@ -231,19 +234,9 @@ impl Compiler<'_> {
             }
             s if s.starts_with('=') => Ok(LeadParam::Marker(MarkId::Equals)),
             s if s.starts_with('%') => Ok(LeadParam::Marker(MarkId::Modified)),
-            s if s.starts_with('+') => {
-                let num = s[1..].parse::<usize>()?;
-                Ok(LeadParam::Pint(num))
-            }
-            s if s.starts_with('-') => {
-                let num = s[1..].parse::<usize>()?;
-                Ok(LeadParam::Nint(num))
-            }
-            s if s.chars().all(|ch| ch.is_ascii_digit()) => {
-                let num = s.parse::<usize>()?;
-                Ok(LeadParam::Pint(num))
-            }
-            _ => bail!("Invalid leading parameter: {buf}"),
+            s if s.starts_with('+') => Ok(LeadParam::Pint(parse_count(&s[1..], &buf)?)),
+            s if s.starts_with('-') => Ok(LeadParam::Nint(parse_count(&s[1..], &buf)?)),
+            s => Ok(LeadParam::Pint(parse_count(s, &buf)?)),
         }
     }
 
@@ -326,4 +319,17 @@ fn lead_param_kind(lp: &LeadParam) -> LeadParamKind {
         LeadParam::Nindef => LeadParamKind::Nindef,
         LeadParam::Marker(_) => LeadParamKind::Marker,
     }
+}
+
+fn parse_count(digits: &str, lead: &str) -> Result<usize> {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        bail!("Invalid leading parameter: {lead}");
+    }
+    digits.bytes().try_fold(0usize, |count, b| {
+        let count = count * 10 + usize::from(b - b'0');
+        if count > MAX_COUNT {
+            bail!("Count too large.");
+        }
+        Ok(count)
+    })
 }

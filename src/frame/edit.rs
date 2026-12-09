@@ -324,7 +324,7 @@ impl Frame {
             return CmdResult::Success;
         }
         let dot = self.dot();
-        if dot.line + count >= self.line_count() {
+        if dot.line.saturating_add(count) >= self.line_count() {
             return CmdResult::Failure(CmdFailure::OutOfRange);
         }
         self.delete_line_range(dot.line, dot.line + count - 1);

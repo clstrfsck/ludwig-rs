@@ -169,11 +169,12 @@ impl MotionCommands for Frame {
                 CmdResult::Success
             }
             LeadParam::Pint(n) => {
-                if dot.line + n >= num_lines {
+                let new_line = dot.line.saturating_add(n);
+                if new_line >= num_lines {
                     return CmdResult::Failure(CmdFailure::OutOfRange);
                 }
                 self.set_mark_at(MarkId::Equals, dot);
-                self.set_dot(Position::new(dot.line + n, dot.column));
+                self.set_dot(Position::new(new_line, dot.column));
                 CmdResult::Success
             }
             LeadParam::Pindef => {
@@ -281,12 +282,12 @@ impl Frame {
 
     fn return_fwd(&mut self, count: usize) -> CmdResult {
         let old_pos = self.dot();
-        let new_line = old_pos.line + count;
+        let new_line = old_pos.line.saturating_add(count);
         let num_lines = self.line_count();
 
         // If target is beyond the buffer, insert newlines to extend it
         if new_line >= num_lines {
-            let lines_to_add = new_line - num_lines + 1;
+            let lines_to_add = (new_line - num_lines).saturating_add(1);
             let last_line = num_lines.saturating_sub(1);
             let last_line_len = self.line_length_excluding_newline(last_line);
             self.insert_at(

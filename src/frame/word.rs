@@ -121,7 +121,7 @@ impl WordCommands for Frame {
                     return CmdResult::Failure(CmdFailure::OutOfRange);
                 }
             }
-            if start_line + count >= self.line_count() {
+            if start_line.saturating_add(count) >= self.line_count() {
                 return CmdResult::Failure(CmdFailure::OutOfRange);
             }
         }
