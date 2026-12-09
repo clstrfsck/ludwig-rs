@@ -40,8 +40,8 @@ pub trait MotionCommands {
 impl MotionCommands for Frame {
     fn cmd_advance(&mut self, lead_param: LeadParam) -> CmdResult {
         match lead_param {
-            LeadParam::None | LeadParam::Plus => self.advance_fwd(1, false),
-            LeadParam::Pint(n) => self.advance_fwd(n, false),
+            LeadParam::None | LeadParam::Plus => self.advance_fwd(1),
+            LeadParam::Pint(n) => self.advance_fwd(n),
             LeadParam::Pindef => self.advance_end(),
             LeadParam::Minus => self.advance_back(1),
             LeadParam::Nint(n) => self.advance_back(n),
@@ -267,12 +267,11 @@ impl MotionCommands for Frame {
 
 // Private implementation helpers for Advance
 impl Frame {
-    fn advance_fwd(&mut self, count: usize, allow_last: bool) -> CmdResult {
+    fn advance_fwd(&mut self, count: usize) -> CmdResult {
         let old_pos = self.dot();
-        let new_line = old_pos.line + count;
-        // Can't advance to last blank line if allow_last is false
-        let last_line = if allow_last { new_line } else { new_line + 1 };
-        if last_line >= self.line_count() && !allow_last {
+        let new_line = old_pos.line.saturating_add(count);
+        // The final line is the empty line after the text, which A can't reach.
+        if new_line >= self.line_count().saturating_sub(1) {
             return CmdResult::Failure(CmdFailure::OutOfRange);
         }
         self.set_mark_at(MarkId::Equals, old_pos);

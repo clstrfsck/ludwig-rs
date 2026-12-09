@@ -149,72 +149,22 @@ impl EditCommands for Frame {
     }
 
     fn cmd_delete_line(&mut self, lead_param: LeadParam) -> CmdResult {
-        let num_lines = self.line_count();
         let dot = self.dot();
+        let text_lines = self.line_count().saturating_sub(1);
         match lead_param {
-            LeadParam::None | LeadParam::Plus => {
-                if dot.line >= num_lines {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
+            LeadParam::None | LeadParam::Plus => self.kill_lines_forward(1),
+            LeadParam::Pint(n) => self.kill_lines_forward(n),
+            LeadParam::Pindef => self.kill_lines_forward(text_lines.saturating_sub(dot.line)),
+            LeadParam::Minus => self.kill_lines_backward(1),
+            LeadParam::Nint(n) => self.kill_lines_backward(n),
+            LeadParam::Nindef => self.kill_lines_backward(dot.line),
+            LeadParam::Marker(id) => match self.get_mark(id) {
+                None => CmdResult::Failure(CmdFailure::MarkNotDefined),
+                Some(mark) if mark.line < dot.line => {
+                    self.kill_lines_backward(dot.line - mark.line)
                 }
-                self.kill_lines_forward(dot.line, 1)
-            }
-            LeadParam::Pint(n) => {
-                if n == 0 {
-                    return CmdResult::Success;
-                }
-                if dot.line + n + 1 > num_lines {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                self.kill_lines_forward(dot.line, n)
-            }
-            LeadParam::Pindef => {
-                if dot.line >= num_lines {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                let count = num_lines - dot.line;
-                self.kill_lines_forward(dot.line, count)
-            }
-            LeadParam::Minus => {
-                if dot.line == 0 {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                self.kill_lines_backward(dot.line - 1, 1)
-            }
-            LeadParam::Nint(n) => {
-                if n == 0 {
-                    return CmdResult::Success;
-                }
-                if n > dot.line {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                self.kill_lines_backward(dot.line - n, n)
-            }
-            LeadParam::Nindef => {
-                if dot.line == 0 {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                self.kill_lines_backward(0, dot.line)
-            }
-            LeadParam::Marker(id) => {
-                if let Some(mark_pos) = self.get_mark(id) {
-                    match mark_pos.line.cmp(&dot.line) {
-                        // Mark is on the same line as dot, so nothing to delete.
-                        std::cmp::Ordering::Equal => CmdResult::Success,
-                        std::cmp::Ordering::Less => {
-                            // Mark is above dot, so delete backward (lines above dot).
-                            let count = dot.line - mark_pos.line;
-                            self.kill_lines_backward(mark_pos.line, count)
-                        }
-                        std::cmp::Ordering::Greater => {
-                            // Mark is below dot, so delete forward (lines below dot).
-                            let count = mark_pos.line - dot.line;
-                            self.kill_lines_forward(dot.line, count)
-                        }
-                    }
-                } else {
-                    CmdResult::Failure(CmdFailure::MarkNotDefined)
-                }
-            }
+                Some(mark) => self.kill_lines_forward(mark.line - dot.line),
+            },
         }
     }
 
@@ -366,63 +316,42 @@ impl Frame {
 
 // Private implementation helpers for line deletion
 impl Frame {
-    /// Delete `count` lines starting at `from_line` (forward kill).
-    /// Dot column is preserved; dot stays at `from_line` (now containing the
-    /// content that was after the deleted range).
-    fn kill_lines_forward(&mut self, from_line: usize, count: usize) -> CmdResult {
-        let original_dot = self.dot();
-        let to_line = from_line + count - 1;
-        self.delete_line_range(from_line, to_line);
-        // Dot column preserved, dot line stays at from_line (mark update handles shift)
-        // But we need to restore the column since delete may have moved dot
-        self.set_dot(Position::new(from_line, original_dot.column));
-        self.set_mark(MarkId::Modified);
-        self.set_mark_at(MarkId::Equals, original_dot);
-        CmdResult::Success
-    }
-
-    /// Delete `count` lines starting at `from_line` (backward kill — lines above dot).
-    /// Dot stays on the same text content (its line number shifts up by `count`).
-    fn kill_lines_backward(&mut self, from_line: usize, count: usize) -> CmdResult {
-        let original_dot = self.dot();
-        let to_line = from_line + count - 1;
-        self.delete_line_range(from_line, to_line);
-        // Dot was after the deleted range, so mark update already shifted it up.
-        // Just preserve the column.
-        self.set_dot(Position::new(
-            original_dot.line - count,
-            original_dot.column,
-        ));
-        self.set_mark(MarkId::Modified);
-        self.set_mark_at(MarkId::Equals, original_dot);
-        CmdResult::Success
-    }
-
-    /// Delete lines `from_line` through `to_line` (inclusive) from the rope,
-    /// updating marks appropriately.
-    fn delete_line_range(&mut self, from_line: usize, to_line: usize) {
-        let num_lines = self.line_count();
-        let is_last_line = to_line + 1 >= num_lines;
-
-        if !is_last_line {
-            // Normal case: delete from start of from_line to start of to_line+1.
-            // This removes the lines and their trailing newlines.
-            let from_pos = Position::new(from_line, 0);
-            let to_pos = Position::new(to_line + 1, 0);
-            self.delete(from_pos, to_pos);
-        } else if from_line > 0 {
-            // Deleting to the end; also delete the last line's newline
-            let last_line_len = self.rope.line(to_line).len_chars();
-            let from_pos = Position::new(from_line, 0);
-            let to_pos = Position::new(to_line, last_line_len);
-            self.delete(from_pos, to_pos);
-        } else {
-            // Deleting all lines from 0 to end.
-            let last_line_len = self.line_length_excluding_newline(to_line);
-            let from_pos = Position::new(0, 0);
-            let to_pos = Position::new(to_line, last_line_len);
-            self.delete(from_pos, to_pos);
+    /// Deletes `count` lines starting at dot's line. Dot keeps its column and lands on
+    /// the line that followed them. Fails, changing nothing, if the range would include
+    /// the empty line after the text, which can't be deleted.
+    fn kill_lines_forward(&mut self, count: usize) -> CmdResult {
+        if count == 0 {
+            return CmdResult::Success;
         }
+        let dot = self.dot();
+        if dot.line + count >= self.line_count() {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        }
+        self.delete_line_range(dot.line, dot.line + count - 1);
+        self.set_dot(dot);
+        self.set_mark(MarkId::Modified);
+        CmdResult::Success
+    }
+
+    /// Deletes the `count` lines above dot. Dot stays on its own line and keeps its column.
+    fn kill_lines_backward(&mut self, count: usize) -> CmdResult {
+        if count == 0 {
+            return CmdResult::Success;
+        }
+        let dot = self.dot();
+        if count > dot.line {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        }
+        self.delete_line_range(dot.line - count, dot.line - 1);
+        self.set_dot(Position::new(dot.line - count, dot.column));
+        self.set_mark(MarkId::Modified);
+        CmdResult::Success
+    }
+
+    /// Deletes lines `from_line` through `to_line` inclusive. `to_line` must be
+    /// before the last line of the rope.
+    fn delete_line_range(&mut self, from_line: usize, to_line: usize) {
+        self.delete(Position::new(from_line, 0), Position::new(to_line + 1, 0));
     }
 }
 

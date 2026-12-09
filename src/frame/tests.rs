@@ -134,6 +134,70 @@ fn test_advance_equals_mark() {
 }
 
 #[test]
+fn test_advance_moves_to_column_zero_and_sets_equals() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "abc\ndef\n");
+    frame.set_dot(Position::new(0, 2));
+    assert!(frame.cmd_advance(LeadParam::None).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 0));
+    assert!(
+        frame
+            .cmd_advance(LeadParam::Marker(MarkId::Equals))
+            .is_success()
+    );
+    assert_eq!(frame.dot(), Position::new(0, 0));
+}
+
+#[test]
+fn test_advance_onto_null_line_fails() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\n");
+    assert!(frame.cmd_advance(LeadParam::None).is_success());
+    let equals_before = frame.get_mark(MarkId::Equals);
+    assert!(!frame.cmd_advance(LeadParam::None).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 0));
+    assert_eq!(frame.get_mark(MarkId::Equals), equals_before);
+}
+
+#[test]
+fn test_advance_n_to_last_text_line() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\n");
+    assert!(frame.cmd_advance(LeadParam::Pint(2)).is_success());
+    assert_eq!(frame.dot(), Position::new(2, 0));
+}
+
+#[test]
+fn test_advance_n_past_end_fails() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\n");
+    frame.set_dot(Position::new(0, 1));
+    assert!(!frame.cmd_advance(LeadParam::Pint(3)).is_success());
+    assert!(!frame.cmd_advance(LeadParam::Pint(5)).is_success());
+    assert_eq!(frame.dot(), Position::new(0, 1));
+}
+
+#[test]
+fn test_advance_zero_on_text_line() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nbcd\n");
+    frame.set_dot(Position::new(1, 2));
+    assert!(frame.cmd_advance(LeadParam::Pint(0)).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 0));
+}
+
+#[test]
+fn test_advance_zero_on_null_line_fails() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\n");
+    frame.set_dot(Position::new(2, 0));
+    assert!(!frame.cmd_advance(LeadParam::Pint(0)).is_success());
+    assert_eq!(frame.dot(), Position::new(2, 0));
+}
+
+#[test]
+fn test_advance_huge_count_fails_without_overflow() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\n");
+    frame.set_dot(Position::new(1, 0));
+    assert!(!frame.cmd_advance(LeadParam::Pint(usize::MAX)).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 0));
+}
+
+#[test]
 fn test_delete() {
     let mut frame: Frame = Frame::from_str(TEST_FRAME_NAME, "hello world\n");
     frame.delete(Position::new(0, 5), Position::new(0, 11));
@@ -1044,11 +1108,13 @@ fn delete_line_nindef() {
 }
 
 #[test]
-fn delete_line_nindef_at_first_fails() {
-    let mut f = Frame::from_str(TEST_FRAME_NAME, "hello");
-    f.set_dot(Position::new(0, 0));
-    let result = f.cmd_delete_line(LeadParam::Nindef);
-    assert!(!result.is_success());
+fn delete_line_nindef_on_first_line_changes_nothing() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\n");
+    f.set_dot(Position::new(0, 2));
+    assert!(f.cmd_delete_line(LeadParam::Nindef).is_success());
+    assert_eq!(f.to_string(), "hello\n");
+    assert_eq!(f.dot(), Position::new(0, 2));
+    assert_eq!(f.get_mark(MarkId::Modified), None);
 }
 
 #[test]
@@ -1071,12 +1137,20 @@ fn delete_line_preserves_column_in_virtual_space() {
 }
 
 #[test]
-fn delete_line_sets_marks() {
+fn delete_line_sets_modified_and_leaves_equals_alone() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "line1\nline2\nline3");
+    f.set_mark_at(MarkId::Equals, Position::new(0, 4));
     f.set_dot(Position::new(1, 2));
-    f.cmd_delete_line(LeadParam::None);
-    assert!(f.get_mark(MarkId::Modified).is_some());
-    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(1, 2));
+    assert!(f.cmd_delete_line(LeadParam::None).is_success());
+    assert_eq!(f.get_mark(MarkId::Modified), Some(Position::new(1, 2)));
+    assert_eq!(f.get_mark(MarkId::Equals), Some(Position::new(0, 4)));
+}
+
+#[test]
+fn delete_line_without_equals_does_not_set_it() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "line1\nline2\n");
+    assert!(f.cmd_delete_line(LeadParam::None).is_success());
+    assert_eq!(f.get_mark(MarkId::Equals), None);
 }
 
 #[test]
@@ -1108,6 +1182,76 @@ fn delete_line_marker_before_dot() {
     assert!(result.is_success());
     assert_eq!(f.to_string(), "line1\nline3\nline4\n");
     assert_eq!(f.dot(), Position::new(1, 0));
+}
+
+#[test]
+fn delete_line_marker_on_dot_line_changes_nothing() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "line1\nline2\n");
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 3));
+    assert!(
+        f.cmd_delete_line(LeadParam::Marker(MarkId::Numbered(1)))
+            .is_success()
+    );
+    assert_eq!(f.to_string(), "line1\nline2\n");
+    assert_eq!(f.get_mark(MarkId::Modified), None);
+}
+
+#[test]
+fn delete_line_on_line_after_text_fails() {
+    for lead in [LeadParam::None, LeadParam::Plus, LeadParam::Pint(1)] {
+        let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\n");
+        f.set_dot(Position::new(2, 1));
+        assert!(!f.cmd_delete_line(lead).is_success(), "{lead:?}");
+        assert_eq!(f.to_string(), "a\nb\n");
+        assert_eq!(f.dot(), Position::new(2, 1));
+        assert_eq!(f.get_mark(MarkId::Modified), None);
+    }
+}
+
+#[test]
+fn delete_line_pindef_on_line_after_text_changes_nothing() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\n");
+    f.set_dot(Position::new(2, 1));
+    assert!(f.cmd_delete_line(LeadParam::Pindef).is_success());
+    assert_eq!(f.to_string(), "a\nb\n");
+    assert_eq!(f.dot(), Position::new(2, 1));
+    assert_eq!(f.get_mark(MarkId::Modified), None);
+}
+
+#[test]
+fn delete_line_pindef_on_empty_frame_changes_nothing() {
+    let mut f = Frame::new(TEST_FRAME_NAME);
+    assert!(f.cmd_delete_line(LeadParam::Pindef).is_success());
+    assert_eq!(f.to_string(), "");
+    assert_eq!(f.get_mark(MarkId::Modified), None);
+}
+
+#[test]
+fn delete_line_marks_on_deleted_lines_move_to_following_line() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\nfour\n");
+    f.set_dot(Position::new(1, 2));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 1));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(2, 10));
+    f.set_mark_at(MarkId::Numbered(3), Position::new(3, 1));
+    f.set_mark_at(MarkId::Numbered(4), Position::new(0, 2));
+    assert!(f.cmd_delete_line(LeadParam::Pint(2)).is_success());
+    assert_eq!(f.to_string(), "one\nfour\n");
+    assert_eq!(f.dot(), Position::new(1, 2));
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(1, 0)));
+    assert_eq!(f.get_mark(MarkId::Numbered(2)), Some(Position::new(1, 0)));
+    assert_eq!(f.get_mark(MarkId::Numbered(3)), Some(Position::new(1, 1)));
+    assert_eq!(f.get_mark(MarkId::Numbered(4)), Some(Position::new(0, 2)));
+}
+
+#[test]
+fn delete_line_backward_marks_on_deleted_lines_move_to_dot_line() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\n");
+    f.set_dot(Position::new(2, 3));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 2));
+    assert!(f.cmd_delete_line(LeadParam::Minus).is_success());
+    assert_eq!(f.to_string(), "one\nthree\n");
+    assert_eq!(f.dot(), Position::new(1, 3));
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(1, 0)));
 }
 
 // ===== Next (N) command tests =====
