@@ -19,8 +19,7 @@ use crate::lead_param::LeadParam;
 use crate::marks::{MarkId, NUMBERED_MARK_RANGE};
 use crate::trail_param::TrailParam;
 
-/// Largest count accepted in a leading parameter or compound repeat count.
-pub const MAX_COUNT: usize = 65535;
+const MAX_COUNT: usize = 65535;
 
 /// Compile a Ludwig command string into a [`CompiledCode`] tree.
 ///
