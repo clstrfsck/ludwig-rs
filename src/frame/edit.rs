@@ -28,8 +28,9 @@ pub trait EditCommands {
     /// Insert text command.
     fn cmd_insert_text(&mut self, lead_param: LeadParam, text: &TrailParam) -> CmdResult;
 
-    /// Delete character(s) command.
-    fn cmd_delete_char(&mut self, lead_param: LeadParam) -> CmdResult;
+    /// Delete character(s) command (D). With a mark as the leading parameter, the
+    /// deleted text is appended to `removed`.
+    fn cmd_delete_char(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult;
 
     /// Overtype text command.
     fn cmd_overtype_text(&mut self, lead_param: LeadParam, text: &TrailParam) -> CmdResult;
@@ -40,8 +41,8 @@ pub trait EditCommands {
     /// Case change command (*U, *L, *E).
     fn cmd_case_change(&mut self, lead_param: LeadParam, mode: CaseMode) -> CmdResult;
 
-    /// Delete (kill) line(s) command (K).
-    fn cmd_delete_line(&mut self, lead_param: LeadParam) -> CmdResult;
+    /// Delete (kill) line(s) command (K), appending the deleted lines to `removed`.
+    fn cmd_delete_line(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult;
 
     /// Rubout (backspace) command (ZZ).
     fn cmd_rubout(&mut self, lead_param: LeadParam) -> CmdResult;
@@ -79,7 +80,7 @@ impl EditCommands for Frame {
         }
     }
 
-    fn cmd_delete_char(&mut self, lead_param: LeadParam) -> CmdResult {
+    fn cmd_delete_char(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult {
         match lead_param {
             LeadParam::None | LeadParam::Plus => self.cmd_del_forward(1),
             LeadParam::Pint(n) => self.cmd_del_forward(n),
@@ -91,7 +92,7 @@ impl EditCommands for Frame {
             LeadParam::Minus => self.cmd_del_backward(1),
             LeadParam::Nint(n) => self.cmd_del_backward(n),
             LeadParam::Nindef => self.cmd_del_backward(self.dot().column),
-            LeadParam::Marker(id) => self.cmd_del_to_mark(id),
+            LeadParam::Marker(id) => self.cmd_del_to_mark(id, removed),
         }
     }
 
@@ -148,22 +149,24 @@ impl EditCommands for Frame {
         }
     }
 
-    fn cmd_delete_line(&mut self, lead_param: LeadParam) -> CmdResult {
+    fn cmd_delete_line(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult {
         let dot = self.dot();
         let text_lines = self.line_count().saturating_sub(1);
         match lead_param {
-            LeadParam::None | LeadParam::Plus => self.kill_lines_forward(1),
-            LeadParam::Pint(n) => self.kill_lines_forward(n),
-            LeadParam::Pindef => self.kill_lines_forward(text_lines.saturating_sub(dot.line)),
-            LeadParam::Minus => self.kill_lines_backward(1),
-            LeadParam::Nint(n) => self.kill_lines_backward(n),
-            LeadParam::Nindef => self.kill_lines_backward(dot.line),
+            LeadParam::None | LeadParam::Plus => self.kill_lines_forward(1, removed),
+            LeadParam::Pint(n) => self.kill_lines_forward(n, removed),
+            LeadParam::Pindef => {
+                self.kill_lines_forward(text_lines.saturating_sub(dot.line), removed)
+            }
+            LeadParam::Minus => self.kill_lines_backward(1, removed),
+            LeadParam::Nint(n) => self.kill_lines_backward(n, removed),
+            LeadParam::Nindef => self.kill_lines_backward(dot.line, removed),
             LeadParam::Marker(id) => match self.get_mark(id) {
                 None => CmdResult::Failure(CmdFailure::MarkNotDefined),
                 Some(mark) if mark.line < dot.line => {
-                    self.kill_lines_backward(dot.line - mark.line)
+                    self.kill_lines_backward(dot.line - mark.line, removed)
                 }
-                Some(mark) => self.kill_lines_forward(mark.line - dot.line),
+                Some(mark) => self.kill_lines_forward(mark.line - dot.line, removed),
             },
         }
     }
@@ -273,9 +276,10 @@ impl Frame {
         CmdResult::Success
     }
 
-    fn cmd_del_to_mark(&mut self, mark_id: MarkId) -> CmdResult {
+    fn cmd_del_to_mark(&mut self, mark_id: MarkId, removed: &mut String) -> CmdResult {
         if let Some(mark_pos) = self.get_mark(mark_id) {
-            if self.delete(self.dot(), mark_pos) {
+            if let Some(text) = self.remove(self.dot(), mark_pos) {
+                removed.push_str(&text);
                 self.set_mark(MarkId::Modified);
             }
             self.unset_mark(MarkId::Equals);
@@ -319,7 +323,7 @@ impl Frame {
     /// Deletes `count` lines starting at dot's line. Dot keeps its column and lands on
     /// the line that followed them. Fails, changing nothing, if the range would include
     /// the empty line after the text, which can't be deleted.
-    fn kill_lines_forward(&mut self, count: usize) -> CmdResult {
+    fn kill_lines_forward(&mut self, count: usize, removed: &mut String) -> CmdResult {
         if count == 0 {
             return CmdResult::Success;
         }
@@ -327,14 +331,14 @@ impl Frame {
         if dot.line.saturating_add(count) >= self.line_count() {
             return CmdResult::Failure(CmdFailure::OutOfRange);
         }
-        self.delete_line_range(dot.line, dot.line + count - 1);
+        self.delete_line_range(dot.line, dot.line + count - 1, removed);
         self.set_dot(dot);
         self.set_mark(MarkId::Modified);
         CmdResult::Success
     }
 
     /// Deletes the `count` lines above dot. Dot stays on its own line and keeps its column.
-    fn kill_lines_backward(&mut self, count: usize) -> CmdResult {
+    fn kill_lines_backward(&mut self, count: usize, removed: &mut String) -> CmdResult {
         if count == 0 {
             return CmdResult::Success;
         }
@@ -342,16 +346,19 @@ impl Frame {
         if count > dot.line {
             return CmdResult::Failure(CmdFailure::OutOfRange);
         }
-        self.delete_line_range(dot.line - count, dot.line - 1);
+        self.delete_line_range(dot.line - count, dot.line - 1, removed);
         self.set_dot(Position::new(dot.line - count, dot.column));
         self.set_mark(MarkId::Modified);
         CmdResult::Success
     }
 
-    /// Deletes lines `from_line` through `to_line` inclusive. `to_line` must be
-    /// before the last line of the rope.
-    fn delete_line_range(&mut self, from_line: usize, to_line: usize) {
-        self.delete(Position::new(from_line, 0), Position::new(to_line + 1, 0));
+    /// Deletes lines `from_line` through `to_line` inclusive, appending them to
+    /// `removed`. `to_line` must be before the last line of the rope.
+    fn delete_line_range(&mut self, from_line: usize, to_line: usize, removed: &mut String) {
+        if let Some(text) = self.remove(Position::new(from_line, 0), Position::new(to_line + 1, 0))
+        {
+            removed.push_str(&text);
+        }
     }
 }
 

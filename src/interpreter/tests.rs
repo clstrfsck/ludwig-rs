@@ -832,3 +832,99 @@ fn test_us_sets_subprocess_flag() {
     frame_set.execute(&code);
     assert!(frame_set.subprocess_requested);
 }
+
+// --- OOPS frame ---
+
+fn oops(frame_set: &FrameSet) -> &crate::frame::Frame {
+    frame_set
+        .get_frame(crate::frame_set::OOPS_FRAME_NAME)
+        .unwrap()
+}
+
+fn assert_oops(frame_set: &FrameSet, text: &str, equals: Position, dot: Position) {
+    let oops = oops(frame_set);
+    assert_eq!(oops.text(), text);
+    assert_eq!(oops.get_mark(MarkId::Equals), Some(equals));
+    assert_eq!(oops.dot(), dot);
+    assert_eq!(oops.get_mark(MarkId::Modified), Some(dot));
+}
+
+#[test]
+fn test_kill_line_moves_line_to_oops() {
+    let (fs, outcome) = exec("one\ntwo\nthree\n", "K");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "two\nthree\n");
+    assert_oops(&fs, "one\n", Position::new(0, 0), Position::new(1, 0));
+}
+
+#[test]
+fn test_kill_lines_accumulate_in_oops() {
+    let (fs, outcome) = exec("a\nb\nc\nd\n", "K2K");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "d\n");
+    assert_oops(&fs, "a\nb\nc\n", Position::new(1, 0), Position::new(3, 0));
+}
+
+#[test]
+fn test_kill_lines_backward_to_oops() {
+    let (fs, outcome) = exec("a\nb\nc\n", "2A-2K");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "c\n");
+    assert_oops(&fs, "a\nb\n", Position::new(0, 0), Position::new(2, 0));
+}
+
+#[test]
+fn test_failed_kill_leaves_oops_alone() {
+    let (fs, outcome) = exec("a\n", "2K");
+    assert_eq!(outcome, ExecOutcome::Failure);
+    assert_eq!(oops(&fs).text(), "");
+    assert_eq!(oops(&fs).get_mark(MarkId::Modified), None);
+}
+
+#[test]
+fn test_delete_to_mark_within_line_to_oops() {
+    let (fs, outcome) = exec("hello world\n", "M6J@D");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "world\n");
+    assert_oops(&fs, "hello \n", Position::new(0, 0), Position::new(0, 6));
+}
+
+#[test]
+fn test_delete_to_mark_across_lines_to_oops() {
+    let (fs, outcome) = exec("abc\ndef\n", "MA2J@D");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "f\n");
+    assert_oops(&fs, "abc\nde\n", Position::new(0, 0), Position::new(1, 2));
+}
+
+#[test]
+fn test_delete_to_mark_ending_in_newline_to_oops() {
+    let (fs, outcome) = exec("abc\ndef\n", "MA@D");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "def\n");
+    assert_oops(&fs, "abc\n", Position::new(0, 0), Position::new(1, 0));
+}
+
+#[test]
+fn test_delete_chars_without_mark_not_saved() {
+    let (fs, outcome) = exec("abcd\n", "JD-D>D");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(oops(&fs).text(), "");
+}
+
+#[test]
+fn test_kill_in_oops_discards_text() {
+    let (fs, outcome) = exec("a\nb\n", "KED/OOPS/-K");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.get_frame("LUDWIG").unwrap().text(), "b\n");
+    assert_eq!(oops(&fs).text(), "");
+}
+
+#[test]
+fn test_oops_without_final_newline_gets_one() {
+    let mut fs = frame_set_from_str("a\nb\n");
+    fs.oops_frame_mut().insert_at(Position::new(0, 0), "x");
+    let outcome = fs.execute(&compile("K").unwrap());
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_oops(&fs, "x\na\n", Position::new(1, 0), Position::new(2, 0));
+}

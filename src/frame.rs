@@ -294,6 +294,28 @@ impl Frame {
         self.splice(char_idx, 0, text, EditKind::Text);
     }
 
+    /// Append text deleted from another frame, the way the OOPS frame keeps it.
+    ///
+    /// The text goes in front of the empty line after the frame's text, followed by
+    /// a line break if it doesn't end with one. `=` is left at the start of the
+    /// appended text, and dot and `%` at its end.
+    pub fn append_deleted(&mut self, text: &str) {
+        let mut start = self.rope.len_chars();
+        if start > 0 && !matches!(self.rope.char(start - 1), '\n' | '\r') {
+            self.splice(start, 0, "\n", EditKind::Text);
+            start += 1;
+        }
+        let mut appended = text.to_string();
+        if !appended.ends_with(['\n', '\r']) {
+            appended.push('\n');
+        }
+        self.splice(start, 0, &appended, EditKind::Text);
+        let end = start + text.chars().count();
+        self.set_mark_at(MarkId::Equals, self.char_position(start));
+        self.set_dot(self.char_position(end));
+        self.set_mark(MarkId::Modified);
+    }
+
     /// Insert text at the current dot position.
     ///
     /// If dot is in virtual space, materializes the space first.
@@ -351,20 +373,23 @@ impl Frame {
     /// Positions are clamped to actual text (virtual space is ignored).
     /// Updates all marks appropriately.
     pub fn delete(&mut self, from: Position, to: Position) -> bool {
-        // Ensure from <= to
+        self.remove(from, to).is_some()
+    }
+
+    /// Delete the text between two positions, given in either order, and return it.
+    /// Returns `None`, changing nothing, if the range holds no real text.
+    pub fn remove(&mut self, from: Position, to: Position) -> Option<String> {
         let (from, to) = if from <= to { (from, to) } else { (to, from) };
-
         if self.clamp_to_text(&from) == self.clamp_to_text(&to) {
-            return false; // Nothing to delete
+            return None;
         }
-
         self.materialize_virtual_space(from);
         let clamp_to = self.clamp_to_text(&to);
-
         let from_idx = self.to_char_index(&from);
         let to_idx = self.to_char_index(&clamp_to);
+        let removed = self.slice(from_idx..to_idx);
         self.splice(from_idx, to_idx - from_idx, "", EditKind::Text);
-        true
+        Some(removed)
     }
 
     fn first_line_length(text: &str) -> usize {
@@ -392,6 +417,11 @@ impl Frame {
         let line_len = self.line_length_excluding_newline(line);
         let real = pos.column.min(line_len);
         (self.rope.line_to_char(line) + real, pos.column - real)
+    }
+
+    fn char_position(&self, char_idx: usize) -> Position {
+        let line = self.rope.char_to_line(char_idx);
+        Position::new(line, char_idx - self.rope.line_to_char(line))
     }
 
     fn position_of(&self, anchor: Anchor) -> Position {

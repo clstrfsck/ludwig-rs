@@ -4,8 +4,9 @@
 //! Using a context type (rather than a bare `&mut Frame`) lets span commands
 //! reach across frames and lets us track recursion depth.
 
+use crate::cmd_result::CmdResult;
 use crate::frame::Frame;
-use crate::frame_set::FrameSet;
+use crate::frame_set::{FrameSet, OOPS_FRAME_NAME};
 use crate::screen::ScreenBackend;
 
 mod file_cmds;
@@ -44,5 +45,20 @@ impl<'a> ExecutionContext<'a> {
     /// Mutable reference to the current frame.
     pub(crate) fn current_frame_mut(&mut self) -> &mut Frame {
         self.frame_set.current_frame_mut()
+    }
+
+    /// Run a deleting command on the current frame, which appends the text it
+    /// deletes to the given string, and move that text to the end of the OOPS
+    /// frame. Text deleted from OOPS itself is discarded.
+    pub(crate) fn delete_to_oops(
+        &mut self,
+        delete: impl FnOnce(&mut Frame, &mut String) -> CmdResult,
+    ) -> CmdResult {
+        let mut removed = String::new();
+        let result = delete(self.current_frame_mut(), &mut removed);
+        if !removed.is_empty() && self.current_frame().name() != OOPS_FRAME_NAME {
+            self.frame_set.oops_frame_mut().append_deleted(&removed);
+        }
+        result
     }
 }

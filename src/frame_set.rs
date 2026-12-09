@@ -209,6 +209,13 @@ impl FrameSet {
             .expect("HEAP frame must exist")
     }
 
+    /// Mutable reference to the OOPS frame.
+    pub fn oops_frame_mut(&mut self) -> &mut Frame {
+        self.frames
+            .get_mut(OOPS_FRAME_NAME)
+            .expect("OOPS frame must exist")
+    }
+
     /// Immutable reference to a frame by name.
     #[must_use]
     pub fn get_frame(&self, name: &str) -> Option<&Frame> {

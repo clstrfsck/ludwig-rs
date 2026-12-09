@@ -397,13 +397,17 @@ fn dispatch_frame_cmd(
     match op {
         CmdOp::Advance => ctx.current_frame_mut().cmd_advance(lead),
         CmdOp::Jump => ctx.current_frame_mut().cmd_jump(lead),
-        CmdOp::DeleteChar => ctx.current_frame_mut().cmd_delete_char(lead),
+        CmdOp::DeleteChar => {
+            ctx.delete_to_oops(|frame, removed| frame.cmd_delete_char(lead, removed))
+        }
         CmdOp::InsertText => ctx.current_frame_mut().cmd_insert_text(lead, &tpars[0]),
         CmdOp::OvertypeText => ctx.current_frame_mut().cmd_overtype_text(lead, &tpars[0]),
         CmdOp::InsertChar => ctx.current_frame_mut().cmd_insert_char(lead),
         CmdOp::InsertLine => ctx.current_frame_mut().cmd_insert_line(lead),
         CmdOp::SplitLine => ctx.current_frame_mut().cmd_split_line(lead),
-        CmdOp::DeleteLine => ctx.current_frame_mut().cmd_delete_line(lead),
+        CmdOp::DeleteLine => {
+            ctx.delete_to_oops(|frame, removed| frame.cmd_delete_line(lead, removed))
+        }
         CmdOp::CaseUp => ctx
             .current_frame_mut()
             .cmd_case_change(lead, CaseMode::Upper),
