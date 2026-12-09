@@ -11,7 +11,7 @@ use crate::frame::{EditCommands, KeyboardMode};
 use crate::frame_set::FrameSet;
 use crate::keybind::{self, KeyAction, PromptAction};
 use crate::lead_param::LeadParam;
-use crate::screen::{InteractiveScreenBackend, Screen};
+use crate::screen::Screen;
 use crate::terminal::Terminal;
 use crate::trail_param::TrailParam;
 use crossterm::event::KeyEvent;
@@ -126,8 +126,8 @@ impl App {
 
     /// Compile and execute a Ludwig command string through the interpreter.
     ///
-    /// Window commands are dispatched via [`InteractiveScreenBackend`]; the
-    /// viewport is updated in place and the normal `fixup` call at the end of
+    /// Window commands are dispatched via the [`ScreenBackend`] impl on [`Screen`];
+    /// the viewport is updated in place and the normal `fixup` call at the end of
     /// `handle_action` handles the subsequent terminal render.
     fn execute_command_string(&mut self, cmd_str: &str, terminal: &mut dyn Terminal) {
         match compiler::compile(cmd_str) {
@@ -277,10 +277,10 @@ impl App {
         code: &crate::code::CompiledCode,
         terminal: &mut dyn Terminal,
     ) {
-        let mut backend = InteractiveScreenBackend::new(&mut self.screen);
-        let outcome = self.frame_set.execute_with_screen(code, &mut backend);
+        let outcome = self.frame_set.execute_with_screen(code, &mut self.screen);
 
-        for msg in backend.drain_messages() {
+        let messages = self.screen.drain_messages();
+        for msg in messages {
             self.screen.show_message(terminal, &msg);
         }
 

@@ -8,14 +8,6 @@ use search::SearchCommands;
 const TEST_FRAME_NAME: &str = "TEST";
 
 #[test]
-fn test_calculate_insert_effect() {
-    assert_eq!(calculate_insert_effect(""), (0, 0));
-    assert_eq!(calculate_insert_effect("hello"), (0, 5));
-    assert_eq!(calculate_insert_effect("hello\nworld"), (1, 5));
-    assert_eq!(calculate_insert_effect("line1\nline2\n"), (2, 0));
-}
-
-#[test]
 fn test_line_length() {
     let rope = Rope::from_str("hello\nworld\n");
     assert_eq!(line_length_excluding_newline(&rope, 0), 5);
@@ -310,29 +302,29 @@ fn insert_line_sets_marks() {
     f.set_dot(Position::new(1, 3));
     f.cmd_insert_line(LeadParam::Pint(2));
     // Last set to original dot position
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(1, 3));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(1, 3));
     // Modified set after insert (dot was shifted to line 3 before reset)
-    assert!(f.marks.get(MarkId::Modified).is_some());
+    assert!(f.get_mark(MarkId::Modified).is_some());
 }
 
 #[test]
 fn insert_line_shifts_marks_below() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\nworld\nfoo");
     f.set_dot(Position::new(1, 0));
-    f.marks.set(MarkId::Numbered(1), Position::new(0, 3)); // above: unchanged
-    f.marks.set(MarkId::Numbered(2), Position::new(1, 2)); // at insert line: shifts down
-    f.marks.set(MarkId::Numbered(3), Position::new(2, 1)); // below: shifts down
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 3)); // above: unchanged
+    f.set_mark_at(MarkId::Numbered(2), Position::new(1, 2)); // at insert line: shifts down
+    f.set_mark_at(MarkId::Numbered(3), Position::new(2, 1)); // below: shifts down
     f.cmd_insert_line(LeadParam::Pint(2));
     assert_eq!(
-        f.marks.get(MarkId::Numbered(1)).unwrap(),
+        f.get_mark(MarkId::Numbered(1)).unwrap(),
         Position::new(0, 3)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(2)).unwrap(),
+        f.get_mark(MarkId::Numbered(2)).unwrap(),
         Position::new(3, 2)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(3)).unwrap(),
+        f.get_mark(MarkId::Numbered(3)).unwrap(),
         Position::new(4, 1)
     );
 }
@@ -405,27 +397,27 @@ fn insert_char_sets_marks() {
     f.set_dot(Position::new(0, 3));
     f.cmd_insert_char(LeadParam::Pint(2));
     // Modified mark set to dot after insert (col 5), then dot reset to 3
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 5));
     // Last mark set to original dot position
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(0, 3));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(0, 3));
 }
 
 #[test]
 fn insert_char_updates_marks_after_insertion() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello world\n");
     f.set_dot(Position::new(0, 5));
-    f.marks.set(MarkId::Numbered(1), Position::new(0, 3)); // before insert point
-    f.marks.set(MarkId::Numbered(2), Position::new(0, 8)); // after insert point
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 3)); // before insert point
+    f.set_mark_at(MarkId::Numbered(2), Position::new(0, 8)); // after insert point
     f.cmd_insert_char(LeadParam::Pint(3));
     assert_eq!(f.to_string(), "hello    world\n");
     // Mark before insert point: unchanged
     assert_eq!(
-        f.marks.get(MarkId::Numbered(1)).unwrap(),
+        f.get_mark(MarkId::Numbered(1)).unwrap(),
         Position::new(0, 3)
     );
     // Mark after insert point: shifted right by 3
     assert_eq!(
-        f.marks.get(MarkId::Numbered(2)).unwrap(),
+        f.get_mark(MarkId::Numbered(2)).unwrap(),
         Position::new(0, 11)
     );
 }
@@ -466,126 +458,126 @@ const M4: MarkId = MarkId::Numbered(4);
 #[test]
 fn delete_forward_updates_marks_and_text() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello world!\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 5));
-    f.marks.set(M1, Position::new(0, 3)); // Mark won't move
-    f.marks.set(M2, Position::new(0, 5)); // Mark won't move (at dot)
-    f.marks.set(M3, Position::new(0, 7)); // Mark is in deleted region— moves to dot
-    f.marks.set(M4, Position::new(0, 12)); // Mark shifts back by 6
+    f.set_mark_at(MarkId::Dot, Position::new(0, 5));
+    f.set_mark_at(M1, Position::new(0, 3)); // Mark won't move
+    f.set_mark_at(M2, Position::new(0, 5)); // Mark won't move (at dot)
+    f.set_mark_at(M3, Position::new(0, 7)); // Mark is in deleted region— moves to dot
+    f.set_mark_at(M4, Position::new(0, 12)); // Mark shifts back by 6
     f.cmd_delete_char(LeadParam::Pint(6));
     assert_eq!(f.rope.to_string(), "hello!\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(MarkId::Equals), None);
-    assert_eq!(f.marks.get(M1).unwrap(), Position::new(0, 3));
-    assert_eq!(f.marks.get(M2).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(M3).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(M4).unwrap(), Position::new(0, 6));
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Equals), None);
+    assert_eq!(f.get_mark(M1).unwrap(), Position::new(0, 3));
+    assert_eq!(f.get_mark(M2).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(M3).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(M4).unwrap(), Position::new(0, 6));
 }
 
 #[test]
 fn delete_backward_updates_marks_and_text() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello world!\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 11));
-    f.marks.set(M1, Position::new(0, 3)); // Mark won't move
-    f.marks.set(M2, Position::new(0, 5)); // Mark won't move
-    f.marks.set(M3, Position::new(0, 7)); // Mark is in deleted region
-    f.marks.set(M4, Position::new(0, 12)); // Mark shifts back by 6
+    f.set_mark_at(MarkId::Dot, Position::new(0, 11));
+    f.set_mark_at(M1, Position::new(0, 3)); // Mark won't move
+    f.set_mark_at(M2, Position::new(0, 5)); // Mark won't move
+    f.set_mark_at(M3, Position::new(0, 7)); // Mark is in deleted region
+    f.set_mark_at(M4, Position::new(0, 12)); // Mark shifts back by 6
     f.cmd_delete_char(LeadParam::Nint(6));
     assert_eq!(f.rope.to_string(), "hello!\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(MarkId::Equals), None);
-    assert_eq!(f.marks.get(M1).unwrap(), Position::new(0, 3));
-    assert_eq!(f.marks.get(M2).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(M3).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(M4).unwrap(), Position::new(0, 6));
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Equals), None);
+    assert_eq!(f.get_mark(M1).unwrap(), Position::new(0, 3));
+    assert_eq!(f.get_mark(M2).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(M3).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(M4).unwrap(), Position::new(0, 6));
 }
 
 #[test]
 fn delete_forward_past_end_of_line_noop() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 5));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 5));
     let result = f.cmd_delete_char(LeadParam::Plus);
     assert!(result.is_success());
     assert_eq!(f.rope.to_string(), "hello\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(MarkId::Modified), None);
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Modified), None);
 }
 
 #[test]
 fn delete_backward_past_beginning_of_line_fails() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 0));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 0));
     let result = f.cmd_delete_char(LeadParam::Minus);
     assert!(!result.is_success());
     assert_eq!(f.rope.to_string(), "hello\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 0));
-    assert_eq!(f.marks.get(MarkId::Modified), None);
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 0));
+    assert_eq!(f.get_mark(MarkId::Modified), None);
 }
 
 #[test]
 fn delete_backward_in_virtual_space() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 8));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 8));
     let result = f.cmd_delete_char(LeadParam::Nint(2));
     assert!(result.is_success());
     assert_eq!(f.rope.to_string(), "hello\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 6));
-    assert_eq!(f.marks.get(MarkId::Modified), None);
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 6));
+    assert_eq!(f.get_mark(MarkId::Modified), None);
 }
 
 #[test]
 fn delete_backward_in_virtual_space_plus_text() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 8));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 8));
     let result = f.cmd_delete_char(LeadParam::Nint(5));
     assert!(result.is_success());
     assert_eq!(f.rope.to_string(), "hel\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 3));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 3));
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 3));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 3));
 }
 
 #[test]
 fn delete_to_mark() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\n world!\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 5));
-    f.marks.set(MarkId::Numbered(1), Position::new(1, 0));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 5));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 0));
     let result = f.cmd_delete_char(LeadParam::Marker(MarkId::Numbered(1)));
     assert!(result.is_success());
     assert_eq!(f.rope.to_string(), "hello world!\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 5));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 5));
 }
 
 #[test]
 fn delete_to_mark_vspace() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\n world!\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 8));
-    f.marks.set(MarkId::Numbered(1), Position::new(1, 0));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 8));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 0));
     let result = f.cmd_delete_char(LeadParam::Marker(MarkId::Numbered(1)));
     assert!(result.is_success());
     assert_eq!(f.rope.to_string(), "hello    world!\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 8));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 8));
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 8));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 8));
 }
 
 #[test]
 fn insert_text_at_end_updates_marks_and_text() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 5));
-    f.marks.set(MarkId::Numbered(1), Position::new(0, 5));
-    f.marks.set(MarkId::Numbered(2), Position::new(0, 4));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 5));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 5));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(0, 4));
     f.cmd_insert_text(LeadParam::None, &TrailParam::from_str(" world"));
     assert_eq!(f.rope.to_string(), "hello world\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 11));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 11));
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 11));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 11));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(0, 5));
     assert_eq!(
-        f.marks.get(MarkId::Numbered(1)).unwrap(),
+        f.get_mark(MarkId::Numbered(1)).unwrap(),
         Position::new(0, 11)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(2)).unwrap(),
+        f.get_mark(MarkId::Numbered(2)).unwrap(),
         Position::new(0, 4)
     );
 }
@@ -593,20 +585,20 @@ fn insert_text_at_end_updates_marks_and_text() {
 #[test]
 fn insert_text_in_middle_updates_marks_and_text() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "helloworld\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 5));
-    f.marks.set(MarkId::Numbered(1), Position::new(0, 5));
-    f.marks.set(MarkId::Numbered(2), Position::new(0, 4));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 5));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 5));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(0, 4));
     f.cmd_insert_text(LeadParam::None, &TrailParam::from_str(" "));
     assert_eq!(f.rope.to_string(), "hello world\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 6));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 6));
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 6));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 6));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(0, 5));
     assert_eq!(
-        f.marks.get(MarkId::Numbered(1)).unwrap(),
+        f.get_mark(MarkId::Numbered(1)).unwrap(),
         Position::new(0, 6)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(2)).unwrap(),
+        f.get_mark(MarkId::Numbered(2)).unwrap(),
         Position::new(0, 4)
     );
 }
@@ -614,30 +606,30 @@ fn insert_text_in_middle_updates_marks_and_text() {
 #[test]
 fn overwrite_text_updates_marks_and_text_when_inserting() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello world\nline 2\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 6));
-    f.marks.set(MarkId::Numbered(1), Position::new(0, 5));
-    f.marks.set(MarkId::Numbered(2), Position::new(0, 6));
-    f.marks.set(MarkId::Numbered(3), Position::new(0, 7));
-    f.marks.set(MarkId::Numbered(4), Position::new(1, 0));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 6));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 5));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(0, 6));
+    f.set_mark_at(MarkId::Numbered(3), Position::new(0, 7));
+    f.set_mark_at(MarkId::Numbered(4), Position::new(1, 0));
     f.cmd_overtype_text(LeadParam::None, &TrailParam::from_str("universe"));
     assert_eq!(f.rope.to_string(), "hello universe\nline 2\n");
-    assert_eq!(f.marks.get(MarkId::Dot).unwrap(), Position::new(0, 14));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 14));
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(0, 6));
+    assert_eq!(f.get_mark(MarkId::Dot).unwrap(), Position::new(0, 14));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 14));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(0, 6));
     assert_eq!(
-        f.marks.get(MarkId::Numbered(1)).unwrap(),
+        f.get_mark(MarkId::Numbered(1)).unwrap(),
         Position::new(0, 5)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(2)).unwrap(),
+        f.get_mark(MarkId::Numbered(2)).unwrap(),
         Position::new(0, 6)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(3)).unwrap(),
+        f.get_mark(MarkId::Numbered(3)).unwrap(),
         Position::new(0, 7)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(4)).unwrap(),
+        f.get_mark(MarkId::Numbered(4)).unwrap(),
         Position::new(1, 0)
     );
 }
@@ -645,30 +637,30 @@ fn overwrite_text_updates_marks_and_text_when_inserting() {
 #[test]
 fn overwrite_text_updates_marks_and_text_when_overwriting() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello universe\nline 2\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 6));
-    f.marks.set(MarkId::Numbered(1), Position::new(0, 5));
-    f.marks.set(MarkId::Numbered(2), Position::new(0, 6));
-    f.marks.set(MarkId::Numbered(3), Position::new(0, 7));
-    f.marks.set(MarkId::Numbered(4), Position::new(0, 12));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 6));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 5));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(0, 6));
+    f.set_mark_at(MarkId::Numbered(3), Position::new(0, 7));
+    f.set_mark_at(MarkId::Numbered(4), Position::new(0, 12));
     f.cmd_overtype_text(LeadParam::None, &TrailParam::from_str("world!!!"));
     assert_eq!(f.rope.to_string(), "hello world!!!\nline 2\n");
     assert_eq!(f.dot(), Position::new(0, 14));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 14));
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(0, 6));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 14));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(0, 6));
     assert_eq!(
-        f.marks.get(MarkId::Numbered(1)).unwrap(),
+        f.get_mark(MarkId::Numbered(1)).unwrap(),
         Position::new(0, 5)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(2)).unwrap(),
+        f.get_mark(MarkId::Numbered(2)).unwrap(),
         Position::new(0, 6)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(3)).unwrap(),
+        f.get_mark(MarkId::Numbered(3)).unwrap(),
         Position::new(0, 7)
     );
     assert_eq!(
-        f.marks.get(MarkId::Numbered(4)).unwrap(),
+        f.get_mark(MarkId::Numbered(4)).unwrap(),
         Position::new(0, 12)
     );
 }
@@ -676,15 +668,15 @@ fn overwrite_text_updates_marks_and_text_when_overwriting() {
 #[test]
 fn overwrite_text_extends_line() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "\nline 2\n");
-    f.marks.set(MarkId::Dot, Position::new(0, 5));
+    f.set_mark_at(MarkId::Dot, Position::new(0, 5));
     f.cmd_overtype_text(LeadParam::Pint(3), &TrailParam::from_str("0123456789"));
     assert_eq!(
         f.rope.to_string(),
         "     012345678901234567890123456789\nline 2\n"
     );
     assert_eq!(f.dot(), Position::new(0, 35));
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 35));
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 35));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(0, 5));
 }
 
 #[test]
@@ -854,8 +846,8 @@ fn case_change_sets_marks() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello");
     f.set_dot(Position::new(0, 0));
     f.cmd_case_change(LeadParam::Pint(3), CaseMode::Upper);
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 3));
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(0, 0));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 3));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(0, 0));
 }
 
 #[test]
@@ -863,8 +855,8 @@ fn case_change_backward_sets_marks() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "hello");
     f.set_dot(Position::new(0, 5));
     f.cmd_case_change(LeadParam::Nint(3), CaseMode::Upper);
-    assert_eq!(f.marks.get(MarkId::Modified).unwrap(), Position::new(0, 2));
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Modified).unwrap(), Position::new(0, 2));
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(0, 5));
 }
 
 #[test]
@@ -1083,8 +1075,8 @@ fn delete_line_sets_marks() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "line1\nline2\nline3");
     f.set_dot(Position::new(1, 2));
     f.cmd_delete_line(LeadParam::None);
-    assert!(f.marks.get(MarkId::Modified).is_some());
-    assert_eq!(f.marks.get(MarkId::Equals).unwrap(), Position::new(1, 2));
+    assert!(f.get_mark(MarkId::Modified).is_some());
+    assert_eq!(f.get_mark(MarkId::Equals).unwrap(), Position::new(1, 2));
 }
 
 #[test]
@@ -1100,7 +1092,7 @@ fn delete_line_with_trailing_newline() {
 fn delete_line_marker() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "line1\nline2\nline3\nline4\n");
     f.set_dot(Position::new(1, 0));
-    f.marks.set(MarkId::Numbered(1), Position::new(2, 3));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(2, 3));
     let result = f.cmd_delete_line(LeadParam::Marker(MarkId::Numbered(1)));
     assert!(result.is_success());
     assert_eq!(f.to_string(), "line1\nline3\nline4\n");
@@ -1111,7 +1103,7 @@ fn delete_line_marker() {
 fn delete_line_marker_before_dot() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "line1\nline2\nline3\nline4\n");
     f.set_dot(Position::new(2, 0));
-    f.marks.set(MarkId::Numbered(1), Position::new(1, 0));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 0));
     let result = f.cmd_delete_line(LeadParam::Marker(MarkId::Numbered(1)));
     assert!(result.is_success());
     assert_eq!(f.to_string(), "line1\nline3\nline4\n");
@@ -1721,4 +1713,218 @@ fn zz_rejects_minus() {
     f.set_dot(Position::new(0, 3));
     let result = f.cmd_rubout(LeadParam::Minus);
     assert!(!result.is_success());
+}
+
+#[test]
+fn sw_moves_line_below_next_and_dot_follows() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    f.set_dot(Position::new(0, 1));
+    f.set_mark_at(MarkId::Equals, Position::new(3, 0));
+    assert!(f.cmd_swap_line(LeadParam::None).is_success());
+    assert_eq!(f.to_string(), "b\na\nc\nd\n");
+    assert_eq!(f.dot(), Position::new(1, 1));
+    assert_eq!(f.get_mark(MarkId::Equals), None);
+    assert_eq!(f.get_mark(MarkId::Modified), Some(Position::new(1, 1)));
+}
+
+#[test]
+fn sw_minus_moves_line_above_previous() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    f.set_dot(Position::new(2, 0));
+    assert!(f.cmd_swap_line(LeadParam::Minus).is_success());
+    assert_eq!(f.to_string(), "a\nc\nb\nd\n");
+    assert_eq!(f.dot(), Position::new(1, 0));
+}
+
+#[test]
+fn sw_on_last_line_fails_without_change() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    f.set_dot(Position::new(3, 0));
+    assert!(!f.cmd_swap_line(LeadParam::None).is_success());
+    assert_eq!(f.to_string(), "a\nb\nc\nd\n");
+    assert_eq!(f.dot(), Position::new(3, 0));
+}
+
+#[test]
+fn sw_minus_on_first_line_fails() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\n");
+    assert!(!f.cmd_swap_line(LeadParam::Minus).is_success());
+    assert_eq!(f.to_string(), "a\nb\n");
+}
+
+#[test]
+fn sw_marks_on_moved_line_go_with_it() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\n");
+    f.set_dot(Position::new(0, 1));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 3));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(0, 5));
+    assert!(f.cmd_swap_line(LeadParam::None).is_success());
+    assert_eq!(f.to_string(), "two\none\nthree\n");
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(1, 3)));
+    assert_eq!(f.get_mark(MarkId::Numbered(2)), Some(Position::new(1, 5)));
+}
+
+#[test]
+fn sw_down_marks_on_other_lines_stay_with_their_text() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\nfour\n");
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 2));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(2, 4));
+    f.set_mark_at(MarkId::Numbered(3), Position::new(3, 0));
+    f.set_mark_at(MarkId::Numbered(4), Position::new(3, 1));
+    assert!(f.cmd_swap_line(LeadParam::Pint(2)).is_success());
+    assert_eq!(f.to_string(), "two\nthree\none\nfour\n");
+    assert_eq!(f.dot(), Position::new(2, 0));
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(0, 2)));
+    assert_eq!(f.get_mark(MarkId::Numbered(2)), Some(Position::new(1, 4)));
+    assert_eq!(f.get_mark(MarkId::Numbered(3)), Some(Position::new(3, 0)));
+    assert_eq!(f.get_mark(MarkId::Numbered(4)), Some(Position::new(3, 1)));
+}
+
+#[test]
+fn sw_up_marks_on_other_lines_stay_with_their_text() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\nfour\n");
+    f.set_dot(Position::new(2, 0));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(0, 0));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(1, 0));
+    f.set_mark_at(MarkId::Numbered(3), Position::new(3, 2));
+    assert!(f.cmd_swap_line(LeadParam::Minus).is_success());
+    assert_eq!(f.to_string(), "one\nthree\ntwo\nfour\n");
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(0, 0)));
+    assert_eq!(f.get_mark(MarkId::Numbered(2)), Some(Position::new(2, 0)));
+    assert_eq!(f.get_mark(MarkId::Numbered(3)), Some(Position::new(3, 2)));
+}
+
+#[test]
+fn sw_to_mark_below_moves_line_before_mark_line() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\nfour\n");
+    f.set_mark_at(MarkId::Numbered(1), Position::new(2, 1));
+    assert!(
+        f.cmd_swap_line(LeadParam::Marker(MarkId::Numbered(1)))
+            .is_success()
+    );
+    assert_eq!(f.to_string(), "two\none\nthree\nfour\n");
+    assert_eq!(f.dot(), Position::new(1, 0));
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(2, 1)));
+}
+
+#[test]
+fn sw_to_mark_above_moves_line_before_mark_line() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\nfour\n");
+    f.set_dot(Position::new(3, 2));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 1));
+    assert!(
+        f.cmd_swap_line(LeadParam::Marker(MarkId::Numbered(1)))
+            .is_success()
+    );
+    assert_eq!(f.to_string(), "one\nfour\ntwo\nthree\n");
+    assert_eq!(f.dot(), Position::new(1, 2));
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(2, 1)));
+}
+
+#[test]
+fn sw_to_mark_on_next_line_changes_nothing() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\n");
+    f.set_dot(Position::new(0, 2));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 0));
+    assert!(
+        f.cmd_swap_line(LeadParam::Marker(MarkId::Numbered(1)))
+            .is_success()
+    );
+    assert_eq!(f.to_string(), "one\ntwo\nthree\n");
+    assert_eq!(f.dot(), Position::new(0, 2));
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(1, 0)));
+}
+
+#[test]
+fn sw_to_undefined_mark_fails() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "one\ntwo\nthree\n");
+    let result = f.cmd_swap_line(LeadParam::Marker(MarkId::Numbered(5)));
+    assert!(!result.is_success());
+    assert_eq!(f.to_string(), "one\ntwo\nthree\n");
+}
+
+#[test]
+fn sw_pint_moves_line_below_n_lines() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    assert!(!f.cmd_swap_line(LeadParam::Pint(4)).is_success());
+    assert_eq!(f.to_string(), "a\nb\nc\nd\n");
+    assert!(f.cmd_swap_line(LeadParam::Pint(3)).is_success());
+    assert_eq!(f.to_string(), "b\nc\nd\na\n");
+    assert_eq!(f.dot(), Position::new(3, 0));
+}
+
+#[test]
+fn sw_nint_moves_line_above_n_lines() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    f.set_dot(Position::new(3, 1));
+    assert!(!f.cmd_swap_line(LeadParam::Nint(4)).is_success());
+    assert_eq!(f.to_string(), "a\nb\nc\nd\n");
+    assert!(f.cmd_swap_line(LeadParam::Nint(2)).is_success());
+    assert_eq!(f.to_string(), "a\nd\nb\nc\n");
+    assert_eq!(f.dot(), Position::new(1, 1));
+}
+
+#[test]
+fn sw_pindef_moves_line_to_end_with_its_marks() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    f.set_dot(Position::new(1, 1));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 0));
+    f.set_mark_at(MarkId::Numbered(2), Position::new(3, 0));
+    assert!(f.cmd_swap_line(LeadParam::Pindef).is_success());
+    assert_eq!(f.to_string(), "a\nc\nd\nb\n");
+    assert_eq!(f.dot(), Position::new(3, 1));
+    assert_eq!(f.get_mark(MarkId::Numbered(1)), Some(Position::new(3, 0)));
+    assert_eq!(f.get_mark(MarkId::Numbered(2)), Some(Position::new(2, 0)));
+}
+
+#[test]
+fn sw_pindef_on_last_line_changes_nothing() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    f.set_dot(Position::new(3, 0));
+    assert!(f.cmd_swap_line(LeadParam::Pindef).is_success());
+    assert_eq!(f.to_string(), "a\nb\nc\nd\n");
+    assert_eq!(f.dot(), Position::new(3, 0));
+}
+
+#[test]
+fn sw_nindef_moves_line_to_start() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    f.set_dot(Position::new(2, 2));
+    assert!(f.cmd_swap_line(LeadParam::Nindef).is_success());
+    assert_eq!(f.to_string(), "c\na\nb\nd\n");
+    assert_eq!(f.dot(), Position::new(0, 2));
+}
+
+#[test]
+fn sw_on_line_after_text_fails() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\nd\n");
+    f.set_dot(Position::new(4, 0));
+    assert_eq!(f.dot(), Position::new(4, 0));
+    f.set_mark_at(MarkId::Numbered(1), Position::new(1, 0));
+    for lead in [
+        LeadParam::None,
+        LeadParam::Minus,
+        LeadParam::Nint(2),
+        LeadParam::Pindef,
+        LeadParam::Nindef,
+        LeadParam::Marker(MarkId::Numbered(1)),
+    ] {
+        assert!(!f.cmd_swap_line(lead).is_success(), "{lead:?}");
+        assert_eq!(f.to_string(), "a\nb\nc\nd\n");
+        assert_eq!(f.dot(), Position::new(4, 0));
+    }
+}
+
+#[test]
+fn sw_on_empty_frame_fails() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "");
+    for lead in [
+        LeadParam::None,
+        LeadParam::Minus,
+        LeadParam::Pindef,
+        LeadParam::Nindef,
+    ] {
+        assert!(!f.cmd_swap_line(lead).is_success(), "{lead:?}");
+        assert_eq!(f.to_string(), "");
+    }
 }

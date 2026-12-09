@@ -21,6 +21,7 @@ use std::ops::RangeBounds;
 
 use ropey::Rope;
 
+use crate::anchor::{Anchor, Edit, EditKind};
 use crate::code::CompiledCode;
 use crate::file_io::FileHandle;
 use crate::marks::{MarkId, MarkSet};
@@ -146,26 +147,29 @@ impl Frame {
     }
 
     pub fn dot(&self) -> Position {
-        self.marks.dot()
+        self.position_of(self.marks.dot())
     }
 
+    /// Move dot. A line beyond the end of the frame is clamped to the last line.
     pub fn set_dot(&mut self, position: Position) {
-        let use_line = position.line.min(self.rope.len_lines().saturating_sub(1));
-        self.marks.set_dot(Position::new(use_line, position.column));
+        self.set_mark_at(MarkId::Dot, position);
     }
 
     pub fn get_mark(&self, id: MarkId) -> Option<Position> {
-        self.marks.get(id)
+        self.marks.get(id).map(|anchor| self.position_of(anchor))
     }
 
     /// Create a new mark at the current dot position
     fn set_mark(&mut self, id: MarkId) {
-        self.marks.set(id, self.dot());
+        let dot = self.marks.dot();
+        self.marks.set(id, dot.offset, dot.overhang);
     }
 
-    /// Set a mark at a specific position
+    /// Set a mark at a specific position. A line beyond the end of the frame
+    /// is clamped to the last line.
     pub fn set_mark_at(&mut self, id: MarkId, pos: Position) {
-        self.marks.set(id, pos);
+        let (offset, overhang) = self.anchor_parts(pos);
+        self.marks.set(id, offset, overhang);
     }
 
     /// Unset a mark
@@ -254,71 +258,40 @@ impl Frame {
         self.rope.to_string()
     }
 
-    /// Materialize virtual space at a position by padding with spaces.
-    ///
-    /// If the position is not in virtual space, this is a no-op.
-    /// Returns the position (unchanged, since the virtual position is now real).
-    ///
-    /// Note: This does NOT update marks for the space padding, because the spaces
-    /// are being added to "catch up" to where marks already are in virtual space.
-    /// Marks in virtual space on this line are conceptually already past the line end,
-    /// so adding spaces to reach them doesn't change their logical position.
+    /// Make `pos` real text by adding lines and padding its line with spaces.
+    /// Marks keep their screen positions.
     fn materialize_virtual_space(&mut self, pos: Position) {
         let total_lines = self.rope.len_lines();
-
-        // First, add lines if needed
         if pos.line >= total_lines {
-            // Need to add newlines to reach the desired line
-            let lines_to_add = pos.line - total_lines + 1;
-
-            // Make sure the last line ends with a newline before adding more
             let len = self.rope.len_chars();
-            if len > 0 {
-                let last_char = self.rope.char(len - 1);
-                if last_char != '\n' && last_char != '\r' {
-                    self.rope.insert_char(len, '\n');
-                }
+            let mut tail = String::new();
+            if len > 0 && !matches!(self.rope.char(len - 1), '\n' | '\r') {
+                tail.push('\n');
             }
-
-            // Add the required newlines
-            self.rope
-                .insert(self.rope.len_chars(), &"\n".repeat(lines_to_add));
+            tail.push_str(&"\n".repeat(pos.line - total_lines + 1));
+            // Nothing follows the end of the rope, so no anchor needs to move.
+            self.rope.insert(len, &tail);
         }
 
-        // Now pad the line with spaces if needed
         let line_len = self.line_length_excluding_newline(pos.line);
         if pos.column > line_len {
-            let spaces_needed = pos.column - line_len;
-            let line_start = self.rope.line_to_char(pos.line);
-            let insert_pos = line_start + line_len;
-
-            self.rope.insert(insert_pos, &" ".repeat(spaces_needed));
+            let line_end = self.rope.line_to_char(pos.line) + line_len;
+            let padding = " ".repeat(pos.column - line_len);
+            self.splice(line_end, 0, &padding, EditKind::Padding);
         }
     }
 
     /// Insert text at a specific position.
     ///
     /// If the position is in virtual space, materializes the space first.
-    /// Updates all marks appropriately.
+    /// Marks at or after the position move with the text that follows them.
     pub fn insert_at(&mut self, pos: Position, text: &str) {
         if text.is_empty() {
             return;
         }
-
-        // Materialize virtual space if needed
         self.materialize_virtual_space(pos);
-
-        // Calculate the char index for insertion
         let char_idx = self.to_char_index(&pos);
-
-        // Insert the text
-        self.rope.insert(char_idx, text);
-
-        // Calculate how the insertion affects positions
-        let (lines_added, end_column) = calculate_insert_effect(text);
-
-        // Update all marks
-        self.marks.update_after_insert(pos, lines_added, end_column);
+        self.splice(char_idx, 0, text, EditKind::Text);
     }
 
     /// Insert text at the current dot position.
@@ -355,10 +328,12 @@ impl Frame {
 
         let (pos, to_insert) = if chars_to_replace > 0 {
             let overwrite_position = self.to_char_index(&pos);
-            self.rope
-                .remove(overwrite_position..(overwrite_position + chars_to_replace));
-            self.rope
-                .insert(overwrite_position, &text[..chars_to_replace]);
+            self.splice(
+                overwrite_position,
+                chars_to_replace,
+                &text[..chars_to_replace],
+                EditKind::Overwrite,
+            );
             // Dot moves to the end of the overwritten part
             let new_dot = Position::new(pos.line, pos.column + chars_to_replace);
             self.set_dot(new_dot);
@@ -388,17 +363,49 @@ impl Frame {
 
         let from_idx = self.to_char_index(&from);
         let to_idx = self.to_char_index(&clamp_to);
-
-        // Delete from the rope
-        self.rope.remove(from_idx..to_idx);
-
-        // Update all marks
-        self.marks.update_after_delete(from, clamp_to);
+        self.splice(from_idx, to_idx - from_idx, "", EditKind::Text);
         true
     }
 
     fn first_line_length(text: &str) -> usize {
         text.find(['\r', '\n']).unwrap_or(text.len())
+    }
+
+    /// Replace `old_len` chars at rope index `start` with `text`, moving marks
+    /// as `kind` directs.
+    fn splice(&mut self, start: usize, old_len: usize, text: &str, kind: EditKind) {
+        self.rope.remove(start..start + old_len);
+        self.rope.insert(start, text);
+        let new_len = text.chars().count();
+        self.marks.apply(
+            &Edit {
+                start,
+                old_len,
+                new_len,
+            },
+            kind,
+        );
+    }
+
+    fn anchor_parts(&self, pos: Position) -> (usize, usize) {
+        let line = pos.line.min(self.rope.len_lines().saturating_sub(1));
+        let line_len = self.line_length_excluding_newline(line);
+        let real = pos.column.min(line_len);
+        (self.rope.line_to_char(line) + real, pos.column - real)
+    }
+
+    fn position_of(&self, anchor: Anchor) -> Position {
+        let offset = anchor.offset.min(self.rope.len_chars());
+        let line = self.rope.char_to_line(offset);
+        let column = offset - self.rope.line_to_char(line);
+        Position::new(line, column + anchor.overhang)
+    }
+
+    fn mark_positions(&self) -> HashMap<MarkId, Position> {
+        self.marks
+            .iter()
+            .map(|(id, anchor)| (id, self.position_of(anchor)))
+            .collect()
     }
 
     /// Convert this position to a char index in the rope.
@@ -438,7 +445,7 @@ impl Frame {
             left_margin: self.left_margin,
             right_margin: self.right_margin,
             line_idx,
-            marks: self.marks.clone(),
+            marks: self.mark_positions(),
         })
     }
 
@@ -456,18 +463,6 @@ impl Frame {
 
         Position::new(line, column)
     }
-}
-
-/// Calculate the effect of inserting text: `(lines_added, end_column)`.
-///
-/// Uses Rope to handle multi-line text correctly.
-fn calculate_insert_effect(text: &str) -> (usize, usize) {
-    if text.is_empty() {
-        return (0, 0);
-    }
-    let r = Rope::from_str(text);
-    let lines = r.len_lines();
-    (lines - 1, line_length_excluding_newline(&r, lines - 1))
 }
 
 /// Get the length of a line excluding any trailing newline character.

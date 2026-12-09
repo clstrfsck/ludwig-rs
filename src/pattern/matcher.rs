@@ -2,7 +2,10 @@
 //!
 //! All positions are **character** (not byte) indices into the line.
 
-use crate::marks::MarkSet;
+use std::collections::HashMap;
+
+use crate::marks::MarkId;
+use crate::position::Position;
 
 use super::ast::{Compound, Element, Item, PatternDef, Positional, Quantifier};
 use super::char_class::charset_matches;
@@ -20,8 +23,8 @@ pub struct MatchCtx {
     pub right_margin: usize,
     /// 0-based index of this line in the frame (for `@N` mark checks).
     pub line_idx: usize,
-    /// All marks in the frame (cloned for immutable access during matching).
-    pub marks: MarkSet,
+    /// Positions of all marks in the frame.
+    pub marks: HashMap<MarkId, Position>,
 }
 
 /// The result of a successful pattern match.
@@ -350,7 +353,7 @@ fn match_element_once(
             if ok { Some(pos) } else { None }
         }
         Element::MarkCheck(id) => {
-            let mark_pos = ctx.marks.get(*id)?;
+            let mark_pos = ctx.marks.get(id)?;
             if mark_pos.line == ctx.line_idx && mark_pos.column == pos {
                 Some(pos)
             } else {
@@ -370,7 +373,6 @@ fn char_at(line: &[char], pos: usize) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marks::MarkSet;
     use crate::pattern::parser::parse;
 
     fn ctx(line: &str) -> MatchCtx {
@@ -382,7 +384,7 @@ mod tests {
             left_margin: 0,
             right_margin: len,
             line_idx: 0,
-            marks: MarkSet::new(),
+            marks: HashMap::new(),
         }
     }
 

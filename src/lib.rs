@@ -6,6 +6,7 @@ pub mod save;
 pub mod screen;
 pub mod terminal;
 
+mod anchor;
 mod cell_buffer;
 mod cmd_result;
 mod code;

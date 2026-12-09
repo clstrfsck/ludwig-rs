@@ -1,5 +1,6 @@
 //! Text editing commands (insert, delete, overtype).
 
+use crate::anchor::EditKind;
 use crate::cmd_result::{CmdFailure, CmdResult};
 use crate::lead_param::LeadParam;
 use crate::marks::MarkId;
@@ -220,63 +221,31 @@ impl EditCommands for Frame {
     fn cmd_swap_line(&mut self, lead_param: LeadParam) -> CmdResult {
         let dot = self.dot();
         let num_lines = self.line_count();
-        let (source_line, dest_line) = match lead_param {
-            LeadParam::None | LeadParam::Plus => {
-                // SW: move current line after line below
-                if dot.line + 2 >= num_lines {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                (dot.line, dot.line + 1)
-            }
-            LeadParam::Pint(n) => {
-                // nSW: move current line N positions down
-                if dot.line + n + 1 >= num_lines {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                (dot.line, dot.line + n)
-            }
-            LeadParam::Minus => {
-                // -SW: move current line before line above
-                if dot.line == 0 {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                (dot.line, dot.line - 1)
-            }
-            LeadParam::Nint(n) => {
-                // -nSW: move current line N positions up
-                if n > dot.line {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-                (dot.line, dot.line - n)
-            }
-            LeadParam::Nindef => {
-                // <SW: move current line to the top
-                (dot.line, 0)
-            }
-            LeadParam::Pindef => {
-                // >SW: move current line to the bottom
-                (dot.line, num_lines - 1)
-            }
-            LeadParam::Marker(id) => {
-                // @SW: move current line to the position of mark m
-                if let Some(mark_pos) = self.get_mark(id) {
-                    (dot.line, mark_pos.line)
-                } else {
-                    return CmdResult::Failure(CmdFailure::MarkNotDefined);
-                }
-            }
-        };
-        if source_line == dest_line {
-            // No-op if trying to swap the same line
-            return CmdResult::Success;
+        // The final line of the rope is the empty line after the text; it can't be moved.
+        if dot.line + 1 >= num_lines {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
         }
-        self.move_line(source_line, dest_line);
-        let original_dot = dot;
-        // After swap, dot follows the original line's new position
-        self.set_dot(Position::new(dest_line, dot.column));
-        // FIXME: Need to adjust marks
-        self.set_mark(MarkId::Modified);
-        self.set_mark_at(MarkId::Equals, original_dot);
+        let before_line = match lead_param {
+            LeadParam::None | LeadParam::Plus => Some(dot.line + 2),
+            LeadParam::Pint(n) => Some(dot.line + 1 + n),
+            LeadParam::Minus => dot.line.checked_sub(1),
+            LeadParam::Nint(n) => dot.line.checked_sub(n),
+            LeadParam::Pindef => Some(num_lines - 1),
+            LeadParam::Nindef => Some(0),
+            LeadParam::Marker(id) => match self.get_mark(id) {
+                Some(mark) => Some(mark.line),
+                None => return CmdResult::Failure(CmdFailure::MarkNotDefined),
+            },
+        };
+        let Some(before_line) = before_line.filter(|&line| line < num_lines) else {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        };
+        if before_line != dot.line && before_line != dot.line + 1 {
+            let new_line = self.move_line_before(dot.line, before_line);
+            self.set_dot(Position::new(new_line, dot.column));
+            self.set_mark(MarkId::Modified);
+        }
+        self.unset_mark(MarkId::Equals);
         CmdResult::Success
     }
 }
@@ -459,9 +428,16 @@ impl Frame {
 
 // Private implementation helpers for swap line
 impl Frame {
-    /// Move the contents of one line to another position in the rope.
-    fn move_line(&mut self, source_line: usize, dest_line: usize) {
-        // Extract line text (including newline) for source_line
+    /// Moves `source_line`, and the marks on it, in front of the line currently at
+    /// `before_line`. Returns the moved line's new index.
+    fn move_line_before(&mut self, source_line: usize, before_line: usize) -> usize {
+        let riders: Vec<(MarkId, usize)> = self
+            .mark_positions()
+            .into_iter()
+            .filter(|(_, pos)| pos.line == source_line)
+            .map(|(id, pos)| (id, pos.column))
+            .collect();
+
         let start = self.rope.line_to_char(source_line);
         let end = if source_line + 1 < self.line_count() {
             self.rope.line_to_char(source_line + 1)
@@ -469,13 +445,19 @@ impl Frame {
             self.rope.len_chars()
         };
         let source_text = self.rope.slice(start..end).to_string();
-
-        // Delete the source line
-        self.rope.remove(start..end);
-
-        // Insert the source text at the destination line
+        self.splice(start, end - start, "", EditKind::Text);
+        let dest_line = if before_line > source_line {
+            before_line - 1
+        } else {
+            before_line
+        };
         let dest_start = self.rope.line_to_char(dest_line);
-        self.rope.insert(dest_start, &source_text);
+        self.splice(dest_start, 0, &source_text, EditKind::Text);
+
+        for (id, column) in riders {
+            self.set_mark_at(id, Position::new(dest_line, column));
+        }
+        dest_line
     }
 }
 
@@ -572,9 +554,7 @@ impl Frame {
             return;
         }
 
-        // Replace in the rope character by character
         let new_str: String = new_chars.into_iter().collect();
-        self.rope.remove(start_idx..start_idx + count);
-        self.rope.insert(start_idx, &new_str);
+        self.splice(start_idx, count, &new_str, EditKind::Overwrite);
     }
 }

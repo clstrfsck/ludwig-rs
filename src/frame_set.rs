@@ -183,8 +183,8 @@ impl FrameSet {
 
     /// Execute compiled code with a caller-provided screen backend.
     ///
-    /// Use this in interactive mode to inject the `InteractiveScreenBackend`
-    /// so window commands update the viewport and output goes to the screen.
+    /// Pass `&mut screen` (a [`Screen`]) in interactive mode so that window
+    /// commands update the viewport and output is buffered for display.
     pub fn execute_with_screen(
         &mut self,
         code: &CompiledCode,
