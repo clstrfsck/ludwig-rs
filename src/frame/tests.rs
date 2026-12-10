@@ -258,6 +258,40 @@ fn test_replace_backward_leaves_dot_before_replacement() {
 }
 
 #[test]
+fn test_replace_short_count_fails_but_keeps_replacements() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "cat cat\n");
+    let r = f.cmd_replace(LeadParam::Pint(3), &TrailParam::from_str("cat"), &TrailParam::from_str("dog"));
+    assert!(!r.is_success());
+    assert_eq!(f.to_string(), "dog dog\n");
+    assert_eq!(f.dot(), Position::new(0, 7));
+    assert_eq!(f.get_mark(MarkId::Equals), Some(Position::new(0, 4)));
+}
+
+#[test]
+fn test_replace_indefinite_without_match_succeeds() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "abc\n");
+    let r = f.cmd_replace(LeadParam::Pindef, &TrailParam::from_str("zz"), &TrailParam::from_str("y"));
+    assert!(r.is_success());
+    assert_eq!(f.to_string(), "abc\n");
+    assert_eq!(f.dot(), Position::zero());
+    assert_eq!(f.get_mark(MarkId::Equals), None);
+
+    f.set_dot(Position::new(0, 3));
+    let r = f.cmd_replace(LeadParam::Nindef, &TrailParam::from_str("zz"), &TrailParam::from_str("y"));
+    assert!(r.is_success());
+    assert_eq!(f.to_string(), "abc\n");
+    assert_eq!(f.dot(), Position::new(0, 3));
+}
+
+#[test]
+fn test_replace_without_match_fails() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "abc\n");
+    let r = f.cmd_replace(LeadParam::None, &TrailParam::from_str("zz"), &TrailParam::from_str("y"));
+    assert!(!r.is_success());
+    assert_eq!(f.to_string(), "abc\n");
+}
+
+#[test]
 fn test_zero_replace_succeeds_without_change() {
     let mut f = Frame::from_str(TEST_FRAME_NAME, "abcatd\n");
     let r = f.cmd_replace(LeadParam::Pint(0), &TrailParam::from_str("cat"), &TrailParam::from_str("dog"));

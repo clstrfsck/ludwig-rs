@@ -116,9 +116,6 @@ impl SearchCommands for Frame {
                     self.do_replace(start, end, &replace.content, count > 0);
                     replacements += 1;
                 } else {
-                    if replacements == 0 {
-                        return CmdResult::Failure(CmdFailure::OutOfRange);
-                    }
                     break;
                 }
             }
@@ -126,6 +123,10 @@ impl SearchCommands for Frame {
 
         if replacements > 0 {
             self.set_mark(MarkId::Modified);
+        }
+        // Replacements made before a count runs short are kept, but the
+        // command still fails; `>` and `<` succeed however many they find.
+        if replace_all || replacements == count.unsigned_abs() {
             CmdResult::Success
         } else {
             CmdResult::Failure(CmdFailure::OutOfRange)
@@ -617,9 +618,6 @@ impl Frame {
                     self.do_replace(start, end, &replace.content, count > 0);
                     replacements += 1;
                 } else {
-                    if replacements == 0 {
-                        return CmdResult::Failure(CmdFailure::OutOfRange);
-                    }
                     break;
                 }
             }
@@ -627,6 +625,10 @@ impl Frame {
 
         if replacements > 0 {
             self.set_mark(MarkId::Modified);
+        }
+        // Replacements made before a count runs short are kept, but the
+        // command still fails; `>` and `<` succeed however many they find.
+        if replace_all || replacements == count.unsigned_abs() {
             CmdResult::Success
         } else {
             CmdResult::Failure(CmdFailure::OutOfRange)
