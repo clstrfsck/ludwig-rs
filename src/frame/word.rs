@@ -18,8 +18,9 @@ pub trait WordCommands {
     /// `<YA` = beginning of current paragraph.
     fn cmd_word_advance(&mut self, lead_param: LeadParam) -> CmdResult;
 
-    /// YD: Delete the same words that YA would advance over.
-    fn cmd_word_delete(&mut self, lead_param: LeadParam) -> CmdResult;
+    /// YD: Delete the same words that YA would advance over, appending the
+    /// deleted text to `removed`.
+    fn cmd_word_delete(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult;
 
     /// YS: Squeeze multiple consecutive spaces into single spaces within lines.
     fn cmd_line_squeeze(&mut self, lead_param: LeadParam) -> CmdResult;
@@ -45,7 +46,7 @@ impl WordCommands for Frame {
         }
     }
 
-    fn cmd_word_delete(&mut self, lead_param: LeadParam) -> CmdResult {
+    fn cmd_word_delete(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult {
         if matches!(lead_param, LeadParam::Marker(_)) {
             return CmdResult::Failure(CmdFailure::SyntaxError);
         }
@@ -81,9 +82,10 @@ impl WordCommands for Frame {
         let end_line = del_end.line;
 
         // Step 4: Delete text. If nothing is deleted (same position) treat as failure.
-        if !self.delete(del_start, del_end) {
+        let Some(text) = self.remove(del_start, del_end) else {
             return CmdResult::Failure(CmdFailure::OutOfRange);
-        }
+        };
+        removed.push_str(&text);
         self.set_dot(del_start);
 
         // Step 5: If the deletion crossed a line boundary, re-insert the newline.

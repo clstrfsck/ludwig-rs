@@ -928,3 +928,35 @@ fn test_oops_without_final_newline_gets_one() {
     assert_eq!(outcome, ExecOutcome::Success);
     assert_oops(&fs, "x\na\n", Position::new(1, 0), Position::new(2, 0));
 }
+
+#[test]
+fn test_word_delete_moves_word_to_oops() {
+    let (fs, outcome) = exec("hello world\n", "YD");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "world\n");
+    assert_oops(&fs, "hello \n", Position::new(0, 0), Position::new(0, 6));
+}
+
+#[test]
+fn test_word_delete_backward_to_oops() {
+    let (fs, outcome) = exec("hello world\n", "6J-YD");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "world\n");
+    assert_oops(&fs, "hello \n", Position::new(0, 0), Position::new(0, 6));
+}
+
+#[test]
+fn test_word_delete_across_line_to_oops() {
+    let (fs, outcome) = exec("hello world\nnext para\n", "7JYD");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(fs.current_frame().text(), "hello \nnext para\n");
+    assert_oops(&fs, "world\n", Position::new(0, 0), Position::new(1, 0));
+}
+
+#[test]
+fn test_failed_word_delete_leaves_oops_alone() {
+    let (fs, outcome) = exec("hello\n", "0YD");
+    assert_eq!(outcome, ExecOutcome::Failure);
+    assert_eq!(oops(&fs).text(), "");
+    assert_eq!(oops(&fs).get_mark(MarkId::Modified), None);
+}
