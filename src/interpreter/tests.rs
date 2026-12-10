@@ -15,6 +15,52 @@ fn exec(content: &str, commands: &str) -> (FrameSet, ExecOutcome) {
     (frame_set, outcome)
 }
 
+fn exec_new(content: &str, commands: &str) -> (FrameSet, ExecOutcome) {
+    let mut frame_set = frame_set_from_str(content);
+    frame_set.command_set = crate::CommandSet::New;
+    let code = crate::compile_for(commands, crate::CommandSet::New).unwrap();
+    let outcome = frame_set.execute(&code);
+    (frame_set, outcome)
+}
+
+#[test]
+fn test_ox_inserts_output_above_dot_line() {
+    let (frame_set, outcome) = exec_new("m1\n", "acox/echo out/");
+    assert_eq!(outcome, ExecOutcome::Success);
+    let frame = frame_set.current_frame();
+    assert_eq!(frame.to_string(), "out\nm1\n");
+    assert_eq!(frame.dot(), crate::position::Position::new(1, 0));
+    assert_eq!(
+        frame.get_mark(crate::marks::MarkId::Equals),
+        Some(crate::position::Position::new(0, 0))
+    );
+    assert_eq!(
+        frame.get_mark(crate::marks::MarkId::Modified),
+        Some(crate::position::Position::new(1, 0))
+    );
+}
+
+#[test]
+fn test_ox_adds_missing_final_line_break() {
+    let (frame_set, outcome) = exec_new("m1\n", "ox/printf 'a\\nb'/");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(frame_set.current_frame().to_string(), "a\nb\nm1\n");
+}
+
+#[test]
+fn test_ox_captures_standard_error() {
+    let (frame_set, outcome) = exec_new("", "ox/echo oops >&2/");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(frame_set.current_frame().to_string(), "oops\n");
+}
+
+#[test]
+fn test_ox_without_output_fails() {
+    let (frame_set, outcome) = exec_new("m1\n", "ox/true/");
+    assert_eq!(outcome, ExecOutcome::Failure);
+    assert_eq!(frame_set.current_frame().to_string(), "m1\n");
+}
+
 #[test]
 fn test_unwrap_exit_success_to_success() {
     assert_eq!(

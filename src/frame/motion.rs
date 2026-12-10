@@ -6,6 +6,7 @@ use crate::marks::MarkId;
 use crate::position::Position;
 
 use super::Frame;
+use super::params::MAX_COL;
 
 /// Commands for moving the cursor within the frame.
 pub trait MotionCommands {
@@ -35,6 +36,24 @@ pub trait MotionCommands {
 
     /// Backtab command (ZB) — move dot left to the previous tab stop or margin.
     fn cmd_backtab(&mut self, lead_param: LeadParam) -> CmdResult;
+
+    /// Position-in-column command (PC) — move dot to 1-based column `n`
+    /// (default 1) on the current line. Fails if `n` is zero or beyond the
+    /// maximum column.
+    fn cmd_position_column(&mut self, lead_param: LeadParam) -> CmdResult;
+
+    /// Position-in-line command (PL) — move dot to the start of 1-based line
+    /// `n` (default 1), including the null line at the end of the frame, and
+    /// set the equals mark to the old dot. Fails if line `n` does not exist.
+    fn cmd_position_line(&mut self, lead_param: LeadParam) -> CmdResult;
+}
+
+fn position_count(lead_param: LeadParam) -> Option<usize> {
+    match lead_param {
+        LeadParam::None | LeadParam::Plus => Some(1),
+        LeadParam::Pint(n) => Some(n),
+        _ => None,
+    }
 }
 
 impl MotionCommands for Frame {
@@ -60,6 +79,30 @@ impl MotionCommands for Frame {
             LeadParam::Nindef => self.jump_begin(),
             LeadParam::Marker(id) => self.jump_to(self.get_mark(id)),
         }
+    }
+
+    fn cmd_position_column(&mut self, lead_param: LeadParam) -> CmdResult {
+        let Some(column) = position_count(lead_param) else {
+            return CmdResult::Failure(CmdFailure::SyntaxError);
+        };
+        if column == 0 || column > MAX_COL {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        }
+        let line = self.dot().line;
+        self.set_dot(Position::new(line, column - 1));
+        CmdResult::Success
+    }
+
+    fn cmd_position_line(&mut self, lead_param: LeadParam) -> CmdResult {
+        let Some(line) = position_count(lead_param) else {
+            return CmdResult::Failure(CmdFailure::SyntaxError);
+        };
+        if line == 0 || line > self.rope.len_lines() {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        }
+        self.set_mark_at(MarkId::Equals, self.dot());
+        self.set_dot(Position::new(line - 1, 0));
+        CmdResult::Success
     }
 
     fn cmd_left(&mut self, lead_param: LeadParam) -> CmdResult {

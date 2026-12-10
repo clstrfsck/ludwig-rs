@@ -112,6 +112,24 @@ pub(crate) fn read_all(handle: &mut FileHandle) -> String {
     result
 }
 
+/// Run `command` with `sh -c` and return everything it writes to stdout and
+/// stderr, with a line break added if its last line lacks one.
+///
+/// Stdin is closed so the command cannot consume the editor's input. The exit
+/// status is ignored; only a command that cannot be started is an error.
+pub(crate) fn command_output(command: &str) -> io::Result<String> {
+    let output = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("exec 2>&1\n{command}"))
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    Ok(text)
+}
+
 /// Read up to `n` lines from a handle, returning them without trailing newlines.
 ///
 /// Use `n = usize::MAX` to read until EOF.

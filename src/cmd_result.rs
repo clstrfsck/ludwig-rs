@@ -32,6 +32,8 @@ pub enum CmdFailure {
     FileNotOpen,
     /// FS: frame has no output file open.
     NoOutputFile,
+    /// OX: the command could not be started, or wrote nothing.
+    CommandFailed,
 }
 
 impl CmdResult {

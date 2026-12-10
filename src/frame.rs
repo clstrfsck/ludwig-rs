@@ -316,6 +316,18 @@ impl Frame {
         self.set_mark(MarkId::Modified);
     }
 
+    /// Insert whole lines in front of the line dot is on. `text` must end with
+    /// a line break. `=` is left at the start of the first inserted line, and
+    /// dot and `%` at the start of the line dot was on.
+    pub fn inject_lines(&mut self, text: &str) {
+        let start = self.to_char_index(&Position::new(self.dot().line, 0));
+        self.splice(start, 0, text, EditKind::Text);
+        let end = start + text.chars().count();
+        self.set_mark_at(MarkId::Equals, self.char_position(start));
+        self.set_dot(self.char_position(end));
+        self.set_mark(MarkId::Modified);
+    }
+
     /// Insert text at the current dot position.
     ///
     /// If dot is in virtual space, materializes the space first.

@@ -328,7 +328,9 @@ fn dispatch_cmd(
         | CmdOp::DittoUp
         | CmdOp::DittoDown
         | CmdOp::Tab
-        | CmdOp::Backtab => dispatch_frame_cmd(ctx, op, lead, tpars),
+        | CmdOp::Backtab
+        | CmdOp::PositionColumn
+        | CmdOp::PositionLine => dispatch_frame_cmd(ctx, op, lead, tpars),
 
         CmdOp::Home
         | CmdOp::WindowForward
@@ -379,7 +381,8 @@ fn dispatch_cmd(
         | CmdOp::Quit
         | CmdOp::UserKey
         | CmdOp::UserParent
-        | CmdOp::UserSubprocess => dispatch_special_cmd(ctx, op, lead, tpars),
+        | CmdOp::UserSubprocess
+        | CmdOp::OpSysCommand => dispatch_special_cmd(ctx, op, lead, tpars),
 
         CmdOp::Noop => CmdResult::Success,
 
@@ -398,6 +401,8 @@ fn dispatch_frame_cmd(
     match op {
         CmdOp::Advance => ctx.current_frame_mut().cmd_advance(lead),
         CmdOp::Jump => ctx.current_frame_mut().cmd_jump(lead),
+        CmdOp::PositionColumn => ctx.current_frame_mut().cmd_position_column(lead),
+        CmdOp::PositionLine => ctx.current_frame_mut().cmd_position_line(lead),
         CmdOp::DeleteChar => {
             ctx.delete_to_oops(|frame, removed| frame.cmd_delete_char(lead, removed))
         }
@@ -605,6 +610,14 @@ fn dispatch_special_cmd(
             ctx.frame_set.subprocess_requested = true;
             CmdResult::Success
         }
+        // OX — a command that writes nothing fails, as there is nothing to insert.
+        CmdOp::OpSysCommand => match crate::file_io::command_output(&tpars[0].content) {
+            Ok(output) if !output.is_empty() => {
+                ctx.current_frame_mut().inject_lines(&output);
+                CmdResult::Success
+            }
+            _ => CmdResult::Failure(CmdFailure::CommandFailed),
+        },
         _ => unreachable!(),
     }
 }

@@ -2,6 +2,7 @@ use super::*;
 use crate::lead_param::LeadParam;
 use crate::marks::MarkId;
 use crate::trail_param::TrailParam;
+use params::MAX_COL;
 use edit::CaseMode;
 use search::SearchCommands;
 
@@ -171,6 +172,68 @@ fn test_advance_n_past_end_fails() {
     assert!(!frame.cmd_advance(LeadParam::Pint(3)).is_success());
     assert!(!frame.cmd_advance(LeadParam::Pint(5)).is_success());
     assert_eq!(frame.dot(), Position::new(0, 1));
+}
+
+#[test]
+fn test_position_column_defaults_to_first_column() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "abc\ndef\n");
+    frame.set_dot(Position::new(1, 2));
+    assert!(frame.cmd_position_column(LeadParam::None).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 0));
+    frame.set_dot(Position::new(1, 2));
+    assert!(frame.cmd_position_column(LeadParam::Plus).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 0));
+}
+
+#[test]
+fn test_position_column_n_may_enter_virtual_space() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "abc\n");
+    assert!(frame.cmd_position_column(LeadParam::Pint(2)).is_success());
+    assert_eq!(frame.dot(), Position::new(0, 1));
+    assert!(frame.cmd_position_column(LeadParam::Pint(20)).is_success());
+    assert_eq!(frame.dot(), Position::new(0, 19));
+    assert!(frame.cmd_position_column(LeadParam::Pint(MAX_COL)).is_success());
+    assert_eq!(frame.dot(), Position::new(0, MAX_COL - 1));
+}
+
+#[test]
+fn test_position_column_out_of_range_fails() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "abc\n");
+    frame.set_dot(Position::new(0, 2));
+    assert!(!frame.cmd_position_column(LeadParam::Pint(0)).is_success());
+    assert!(!frame.cmd_position_column(LeadParam::Pint(MAX_COL + 1)).is_success());
+    assert_eq!(frame.dot(), Position::new(0, 2));
+}
+
+#[test]
+fn test_position_line_moves_to_line_start_and_sets_equals() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\n");
+    frame.set_dot(Position::new(2, 1));
+    assert!(frame.cmd_position_line(LeadParam::Pint(2)).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 0));
+    assert_eq!(frame.get_mark(MarkId::Equals), Some(Position::new(2, 1)));
+    assert!(frame.cmd_position_line(LeadParam::None).is_success());
+    assert_eq!(frame.dot(), Position::new(0, 0));
+}
+
+#[test]
+fn test_position_line_can_reach_null_line() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\n");
+    assert!(frame.cmd_position_line(LeadParam::Pint(4)).is_success());
+    assert_eq!(frame.dot(), Position::new(3, 0));
+    let mut empty = Frame::from_str(TEST_FRAME_NAME, "");
+    assert!(empty.cmd_position_line(LeadParam::None).is_success());
+    assert_eq!(empty.dot(), Position::zero());
+}
+
+#[test]
+fn test_position_line_out_of_range_fails() {
+    let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nb\nc\n");
+    frame.set_dot(Position::new(1, 1));
+    assert!(!frame.cmd_position_line(LeadParam::Pint(0)).is_success());
+    assert!(!frame.cmd_position_line(LeadParam::Pint(5)).is_success());
+    assert_eq!(frame.dot(), Position::new(1, 1));
+    assert_eq!(frame.get_mark(MarkId::Equals), None);
 }
 
 #[test]
