@@ -233,6 +233,38 @@ mod tests {
     }
 
     #[test]
+    fn test_span_copy_marks_frame_modified() {
+        let (editor, outcome) = exec("def\n", "SA/t/abc/ SC/t/");
+        assert_eq!(outcome, ExecOutcome::Success);
+        assert!(editor.modified());
+        let frame = editor.current_frame();
+        assert_eq!(frame.to_string(), "abcdef\n");
+        assert_eq!(frame.dot(), Position::new(0, 3));
+        assert_eq!(frame.get_mark(MarkId::Equals), Some(Position::new(0, 0)));
+        assert_eq!(frame.get_mark(MarkId::Modified), Some(Position::new(0, 3)));
+    }
+
+    #[test]
+    fn test_span_copy_n_times_leaves_equals_at_first_copy() {
+        let (editor, outcome) = exec("x\n", "J SA/t/ab/ 2SC/t/");
+        assert_eq!(outcome, ExecOutcome::Success);
+        let frame = editor.current_frame();
+        assert_eq!(frame.to_string(), "xabab\n");
+        assert_eq!(frame.dot(), Position::new(0, 5));
+        assert_eq!(frame.get_mark(MarkId::Equals), Some(Position::new(0, 1)));
+    }
+
+    #[test]
+    fn test_span_transfer_marks_frame_modified() {
+        let (editor, outcome) = exec("hello\n", "SA/x/world/ 5J ST/x/");
+        assert_eq!(outcome, ExecOutcome::Success);
+        assert!(editor.modified());
+        let frame = editor.current_frame();
+        assert_eq!(frame.dot(), Position::new(0, 10));
+        assert_eq!(frame.get_mark(MarkId::Equals), Some(Position::new(0, 5)));
+    }
+
+    #[test]
     fn test_span_copy_n_times() {
         // SA/x/ab/ then 2SC/x/ inserts "ab" twice
         let (editor, outcome) = exec("\n", "SA/x/ab/ 2SC/x/");

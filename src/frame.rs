@@ -328,6 +328,20 @@ impl Frame {
         self.set_mark(MarkId::Modified);
     }
 
+    /// Insert `count` copies of `text` at dot. `=` is left at the start of the
+    /// inserted text and dot at its end; `%` is set at the end only if
+    /// something was inserted.
+    pub fn insert_copies(&mut self, text: &str, count: usize) {
+        let start = self.dot();
+        for _ in 0..count {
+            self.insert(text);
+        }
+        self.set_mark_at(MarkId::Equals, start);
+        if count > 0 && !text.is_empty() {
+            self.set_mark(MarkId::Modified);
+        }
+    }
+
     /// Insert text at the current dot position.
     ///
     /// If dot is in virtual space, materializes the space first.

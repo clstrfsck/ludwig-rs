@@ -111,10 +111,7 @@ impl ExecutionContext<'_> {
 
         // Extract span text (ends the borrow on ctx.frame_set before the insert).
         if let Some(text) = self.read_span_or_frame_text(&span_or_frame_name) {
-            for _ in 0..count {
-                let dot = self.current_frame().dot();
-                self.current_frame_mut().insert_at(dot, &text);
-            }
+            self.current_frame_mut().insert_copies(&text, count);
             CmdResult::Success
         } else {
             CmdResult::Failure(CmdFailure::SyntaxError)
@@ -174,11 +171,12 @@ impl ExecutionContext<'_> {
             // Reset them explicitly to be sure.
             src_frame.set_mark_at(src_mark_start, src_from);
             src_frame.set_mark_at(src_mark_end, src_from);
+            if !text.is_empty() {
+                src_frame.set_mark_at(MarkId::Modified, src_from);
+            }
         }
 
-        // Insert at current frame dot.
-        let dot = self.current_frame().dot();
-        self.current_frame_mut().insert_at(dot, &text);
+        self.current_frame_mut().insert_copies(&text, 1);
 
         CmdResult::Success
     }
