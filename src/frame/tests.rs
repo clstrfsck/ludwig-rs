@@ -237,6 +237,73 @@ fn test_position_line_out_of_range_fails() {
 }
 
 #[test]
+fn test_replace_forward_leaves_equals_at_start_of_replacement() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "abcatd\n");
+    let r = f.cmd_replace(LeadParam::None, &TrailParam::from_str("cat"), &TrailParam::from_str("dog"));
+    assert!(r.is_success());
+    assert_eq!(f.to_string(), "abdogd\n");
+    assert_eq!(f.dot(), Position::new(0, 5));
+    assert_eq!(f.get_mark(MarkId::Equals), Some(Position::new(0, 2)));
+}
+
+#[test]
+fn test_replace_backward_leaves_dot_before_replacement() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "xcatycat\n");
+    f.set_dot(Position::new(0, 8));
+    let r = f.cmd_replace(LeadParam::Nint(2), &TrailParam::from_str("cat"), &TrailParam::from_str("dog"));
+    assert!(r.is_success());
+    assert_eq!(f.to_string(), "xdogydog\n");
+    assert_eq!(f.dot(), Position::new(0, 1));
+    assert_eq!(f.get_mark(MarkId::Equals), Some(Position::new(0, 4)));
+}
+
+#[test]
+fn test_zero_replace_succeeds_without_change() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "abcatd\n");
+    let r = f.cmd_replace(LeadParam::Pint(0), &TrailParam::from_str("cat"), &TrailParam::from_str("dog"));
+    assert!(r.is_success());
+    assert_eq!(f.to_string(), "abcatd\n");
+    assert_eq!(f.dot(), Position::zero());
+}
+
+#[test]
+fn test_line_squeeze_leaves_dot_at_left_margin() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "  abc     def\nghi\n");
+    f.left_margin = 1;
+    assert!(f.cmd_line_squeeze(LeadParam::Plus).is_success());
+    assert_eq!(f.to_string(), "  abc def\nghi\n");
+    assert_eq!(f.dot(), Position::new(1, 1));
+}
+
+#[test]
+fn test_rubout_overtype_blanks_and_moves_back() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "abcd\n");
+    f.set_dot(Position::new(0, 3));
+    assert!(f.cmd_rubout_overtype(LeadParam::Pint(2)).is_success());
+    assert_eq!(f.to_string(), "a  d\n");
+    assert_eq!(f.dot(), Position::new(0, 1));
+    assert_eq!(f.get_mark(MarkId::Equals), Some(Position::new(0, 3)));
+}
+
+#[test]
+fn test_rubout_overtype_in_virtual_space_leaves_text() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "ab\n");
+    f.set_dot(Position::new(0, 6));
+    assert!(f.cmd_rubout_overtype(LeadParam::Pint(3)).is_success());
+    assert_eq!(f.to_string(), "ab\n");
+    assert_eq!(f.dot(), Position::new(0, 3));
+}
+
+#[test]
+fn test_rubout_overtype_past_column_one_fails() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "abc\n");
+    f.set_dot(Position::new(0, 1));
+    assert!(!f.cmd_rubout_overtype(LeadParam::Pint(2)).is_success());
+    assert_eq!(f.to_string(), "abc\n");
+    assert_eq!(f.dot(), Position::new(0, 1));
+}
+
+#[test]
 fn test_advance_zero_on_text_line() {
     let mut frame = Frame::from_str(TEST_FRAME_NAME, "a\nbcd\n");
     frame.set_dot(Position::new(1, 2));

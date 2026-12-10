@@ -62,6 +62,23 @@ fn test_ox_without_output_fails() {
 }
 
 #[test]
+fn test_rubout_depends_on_keyboard_mode() {
+    let (frame_set, outcome) = exec("abc\nb\n", "ep/k=o/2jzz");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(frame_set.current_frame().to_string(), "a c\nb\n");
+    let (frame_set, outcome) = exec("abc\nb\n", "2jzz");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(frame_set.current_frame().to_string(), "ac\nb\n");
+}
+
+#[test]
+fn test_pattern_right_margin_is_before_margin_column() {
+    let (frame_set, outcome) = exec("abcdef\n", "ep/m=(1,5)/g`L}`=di/|/");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(frame_set.current_frame().to_string(), "abc|ef\n");
+}
+
+#[test]
 fn test_unwrap_exit_success_to_success() {
     assert_eq!(
         unwrap_exit_level(ExecOutcome::ExitSuccess { remaining: 1 }),

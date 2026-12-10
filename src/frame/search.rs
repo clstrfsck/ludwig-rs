@@ -78,10 +78,13 @@ impl SearchCommands for Frame {
             return CmdResult::Failure(CmdFailure::OutOfRange);
         }
 
+        if count == 0 {
+            return CmdResult::Success;
+        }
+
         // Case sensitivity: / = insensitive, " = exact, others = insensitive
         let case_sensitive = search.delim == '"';
 
-        let original_dot = self.dot();
         let mut replacements = 0usize;
 
         if replace_all {
@@ -94,7 +97,7 @@ impl SearchCommands for Frame {
                 };
                 match found {
                     Some((start, end)) => {
-                        self.do_replace(start, end, &replace.content);
+                        self.do_replace(start, end, &replace.content, count > 0);
                         replacements += 1;
                     }
                     None => break,
@@ -110,7 +113,7 @@ impl SearchCommands for Frame {
                     self.find_literal_backward(&search.content, case_sensitive)
                 };
                 if let Some((start, end)) = found {
-                    self.do_replace(start, end, &replace.content);
+                    self.do_replace(start, end, &replace.content, count > 0);
                     replacements += 1;
                 } else {
                     if replacements == 0 {
@@ -123,7 +126,6 @@ impl SearchCommands for Frame {
 
         if replacements > 0 {
             self.set_mark(MarkId::Modified);
-            self.set_mark_at(MarkId::Equals, original_dot);
             CmdResult::Success
         } else {
             CmdResult::Failure(CmdFailure::OutOfRange)
@@ -494,13 +496,24 @@ impl Frame {
         true
     }
 
-    /// Perform a replacement: delete from start to end, insert replacement text.
-    /// Dot ends up after the replacement text.
-    fn do_replace(&mut self, start: Position, end: Position, replacement: &str) {
-        // Move dot to start, delete the matched text, insert replacement
+    fn do_replace(&mut self, start: Position, end: Position, replacement: &str, forward: bool) {
+        let (start, end) = if (end.line, end.column) < (start.line, start.column) {
+            (end, start)
+        } else {
+            (start, end)
+        };
         self.set_dot(start);
         self.delete(start, end);
         self.insert(replacement);
+        // Dot ends on the side facing the search direction, so a repeated
+        // replacement continues past the text just inserted.
+        if forward {
+            self.set_mark_at(MarkId::Equals, start);
+        } else {
+            let after = self.dot();
+            self.set_mark_at(MarkId::Equals, after);
+            self.set_dot(start);
+        }
     }
 }
 
@@ -563,11 +576,14 @@ impl Frame {
             return CmdResult::Failure(CmdFailure::OutOfRange);
         }
 
+        if count == 0 {
+            return CmdResult::Success;
+        }
+
         let Ok(pattern) = crate::pattern::parse(&search.content) else {
             return CmdResult::Failure(CmdFailure::SyntaxError);
         };
 
-        let original_dot = self.dot();
         let mut replacements = 0usize;
 
         if replace_all {
@@ -581,7 +597,7 @@ impl Frame {
                     Some((line, start_col, end_col)) => {
                         let start = Position::new(line, start_col);
                         let end = Position::new(line, end_col);
-                        self.do_replace(start, end, &replace.content);
+                        self.do_replace(start, end, &replace.content, count > 0);
                         replacements += 1;
                     }
                     None => break,
@@ -598,7 +614,7 @@ impl Frame {
                 if let Some((line, start_col, end_col)) = found {
                     let start = Position::new(line, start_col);
                     let end = Position::new(line, end_col);
-                    self.do_replace(start, end, &replace.content);
+                    self.do_replace(start, end, &replace.content, count > 0);
                     replacements += 1;
                 } else {
                     if replacements == 0 {
@@ -611,7 +627,6 @@ impl Frame {
 
         if replacements > 0 {
             self.set_mark(MarkId::Modified);
-            self.set_mark_at(MarkId::Equals, original_dot);
             CmdResult::Success
         } else {
             CmdResult::Failure(CmdFailure::OutOfRange)

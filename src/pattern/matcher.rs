@@ -17,9 +17,9 @@ pub struct MatchCtx {
     pub line: Vec<char>,
     /// Original dot column (used for the `^` positional).
     pub dot_col: usize,
-    /// Left margin column (`{`). Currently always 0.
+    /// 0-based position matched by `{`.
     pub left_margin: usize,
-    /// Right margin column (`}`). Currently always `line.len()`.
+    /// 0-based position matched by `}`: just before the right-margin column.
     pub right_margin: usize,
     /// 0-based index of this line in the frame (for `@N` mark checks).
     pub line_idx: usize,

@@ -189,7 +189,7 @@ impl WordCommands for Frame {
 
             // Advance to next line and record the modification.
             count = count.saturating_sub(1);
-            self.set_dot(Position::new(line + 1, 0));
+            self.set_dot(Position::new(line + 1, self.left_margin));
             self.set_mark(MarkId::Modified);
         }
 

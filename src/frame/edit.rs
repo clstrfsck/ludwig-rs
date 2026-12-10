@@ -44,8 +44,15 @@ pub trait EditCommands {
     /// Delete (kill) line(s) command (K), appending the deleted lines to `removed`.
     fn cmd_delete_line(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult;
 
-    /// Rubout (backspace) command (ZZ).
+    /// Rubout (backspace) command (ZZ) in insert mode: delete the characters
+    /// left of dot.
     fn cmd_rubout(&mut self, lead_param: LeadParam) -> CmdResult;
+
+    /// Rubout command (ZZ) in overtype and command modes: replace the
+    /// characters left of dot with spaces and move dot back over them. `=` is
+    /// left at the old dot. Fails if there are fewer columns left of dot than
+    /// the count.
+    fn cmd_rubout_overtype(&mut self, lead_param: LeadParam) -> CmdResult;
 
     /// Swap line command (SW).
     fn cmd_swap_line(&mut self, lead_param: LeadParam) -> CmdResult;
@@ -147,6 +154,30 @@ impl EditCommands for Frame {
             LeadParam::Pindef => self.cmd_del_backward(self.dot().column),
             _ => CmdResult::Failure(CmdFailure::SyntaxError),
         }
+    }
+
+    fn cmd_rubout_overtype(&mut self, lead_param: LeadParam) -> CmdResult {
+        let dot = self.dot();
+        let count = match lead_param {
+            LeadParam::None | LeadParam::Plus => 1,
+            LeadParam::Pint(n) => n,
+            LeadParam::Pindef => dot.column,
+            _ => return CmdResult::Failure(CmdFailure::SyntaxError),
+        };
+        if count > dot.column {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        }
+        let start = Position::new(dot.line, dot.column - count);
+        // Virtual space already reads as spaces, so only real text is overtyped.
+        let real_end = dot.column.min(self.line_length_excluding_newline(dot.line));
+        if real_end > start.column {
+            self.set_dot(start);
+            self.overtype(&" ".repeat(real_end - start.column));
+        }
+        self.set_mark_at(MarkId::Equals, dot);
+        self.set_dot(start);
+        self.set_mark(MarkId::Modified);
+        CmdResult::Success
     }
 
     fn cmd_delete_line(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult {

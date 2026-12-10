@@ -9,8 +9,8 @@ use crate::code::{
 };
 use crate::exec_context::{ExecutionContext, MAX_RECURSION_DEPTH, parse_span_name};
 use crate::frame::{
-    CaseMode, EditCommands, LineFormatCommands, MotionCommands, PredicateCommands, SearchCommands,
-    WordCommands,
+    CaseMode, EditCommands, KeyboardMode, LineFormatCommands, MotionCommands, PredicateCommands,
+    SearchCommands, WordCommands,
 };
 use crate::frame_set::COMMAND_FRAME_NAME;
 use crate::marks::MarkId;
@@ -430,7 +430,13 @@ fn dispatch_frame_cmd(
         CmdOp::Up => ctx.current_frame_mut().cmd_up(lead),
         CmdOp::Down => ctx.current_frame_mut().cmd_down(lead),
         CmdOp::Return => ctx.current_frame_mut().cmd_return(lead),
-        CmdOp::Rubout => ctx.current_frame_mut().cmd_rubout(lead),
+        CmdOp::Rubout => {
+            if ctx.frame_set.keyboard_mode == KeyboardMode::Insert {
+                ctx.current_frame_mut().cmd_rubout(lead)
+            } else {
+                ctx.current_frame_mut().cmd_rubout_overtype(lead)
+            }
+        }
         CmdOp::EqualEol => ctx.current_frame_mut().cmd_eol(lead),
         CmdOp::EqualEop => ctx.current_frame_mut().cmd_eop(lead),
         CmdOp::EqualEof => ctx.current_frame_mut().cmd_eof(lead),

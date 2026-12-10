@@ -485,7 +485,7 @@ impl Frame {
             line: line_chars,
             dot_col: self.dot().column,
             left_margin: self.left_margin,
-            right_margin: self.right_margin,
+            right_margin: self.right_margin.saturating_sub(1),
             line_idx,
             marks: self.mark_positions(),
         })
