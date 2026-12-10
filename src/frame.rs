@@ -46,8 +46,8 @@ pub struct FrameOptions {
 /// Keyboard mode (EP `K=` sub-command). Global to the session, not per-frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeyboardMode {
-    #[default]
     Overtype,
+    #[default]
     Insert,
     Command,
 }
