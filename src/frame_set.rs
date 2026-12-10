@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crate::code::{CompiledCode, ExecOutcome};
+use crate::compiler::{CommandSet, compile_for};
 use crate::exec_context::ExecutionContext;
 use crate::file_io::FileHandle;
 use crate::frame::{Frame, FrameOptions, FrameRegistry, KeyboardMode, default_tab_stops};
@@ -69,6 +70,8 @@ pub struct FrameSet {
     /// Key: canonical key name (e.g. "UP-ARROW", "a", "F1").
     /// Value: compiled procedure to execute when the key is pressed.
     pub user_key_bindings: HashMap<String, CompiledCode>,
+    /// Command names recognised when compiling command strings.
+    pub command_set: CommandSet,
 }
 
 impl FrameSet {
@@ -108,7 +111,16 @@ impl FrameSet {
             suspend_requested: false,
             subprocess_requested: false,
             user_key_bindings: HashMap::new(),
+            command_set: CommandSet::default(),
         }
+    }
+
+    /// Compile a command string using this frame set's command set.
+    ///
+    /// # Errors
+    /// Returns an error if the input has invalid syntax or unknown commands.
+    pub fn compile(&self, input: &str) -> anyhow::Result<CompiledCode> {
+        compile_for(input, self.command_set)
     }
 
     /// Create a new frame whose parameters are initialised from `defaults`.

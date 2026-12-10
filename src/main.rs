@@ -2,17 +2,20 @@ use clap::Parser;
 use std::fs;
 use std::io::{self, IsTerminal, Read};
 
-use ludwig::ExecOutcome;
 use ludwig::app::App;
-use ludwig::compile;
 use ludwig::frame_set::FrameSet;
 use ludwig::save::write_with_backup;
 use ludwig::screen::Screen;
 use ludwig::terminal::{CrosstermTerminal, Terminal};
+use ludwig::{CommandSet, ExecOutcome, compile_for};
 
 #[derive(Parser, Debug)]
-#[command(author, version, about, long_about = None)]
+#[command(author, version, about, long_about = None, disable_help_flag = true)]
 struct Args {
+    /// Print help
+    #[arg(long, action = clap::ArgAction::Help)]
+    help: Option<bool>,
+
     /// File to edit
     #[arg(value_name = "FILE")]
     file: Option<String>,
@@ -29,12 +32,24 @@ struct Args {
     #[arg(short = 'i', long, value_name = "FILE")]
     init: Option<String>,
 
-    /// Batch mode
+    /// No memory file
     #[arg(short = 'M', long)]
-    batch: bool,
+    no_memory: bool,
+
+    /// Highlight syntax
+    #[arg(short = 'h', long, overrides_with = "no_highlighting")]
+    highlighting: bool,
+
+    /// Do not highlight syntax (the default)
+    #[arg(short = 'H', long, overrides_with = "highlighting")]
+    no_highlighting: bool,
+
+    /// Use old command names (the default)
+    #[arg(short = 'o', long, overrides_with = "new_cmds")]
+    old_cmds: bool,
 
     /// Use new command names
-    #[arg(short = 'O', long)]
+    #[arg(short = 'O', long, overrides_with = "old_cmds")]
     new_cmds: bool,
 
     /// Open in read-only mode
@@ -45,9 +60,7 @@ struct Args {
 fn main() {
     let args = Args::parse();
 
-    // Determine whether to run in interactive or batch mode.
-    // Interactive mode: stdin is a terminal AND -M (batch) was not specified.
-    let interactive = io::stdin().is_terminal() && !args.batch;
+    let interactive = io::stdin().is_terminal();
 
     let maybe_path = args.file.map(|s| {
         if std::path::Path::new(&s).exists() {
@@ -57,14 +70,20 @@ fn main() {
         }
     });
 
-    if interactive {
-        run_interactive(maybe_path);
+    let command_set = if args.new_cmds {
+        CommandSet::New
     } else {
-        run_batch(maybe_path.as_ref());
+        CommandSet::Old
+    };
+
+    if interactive {
+        run_interactive(maybe_path, command_set);
+    } else {
+        run_batch(maybe_path.as_ref(), command_set);
     }
 }
 
-fn run_interactive(maybe_path: Option<String>) {
+fn run_interactive(maybe_path: Option<String>, command_set: CommandSet) {
     let file_contents = if let Some(path) = maybe_path.as_ref() {
         if std::path::Path::new(path).exists() {
             fs::read_to_string(path).unwrap_or_else(|err| {
@@ -78,7 +97,8 @@ fn run_interactive(maybe_path: Option<String>) {
         String::new()
     };
 
-    let frame_set = FrameSet::from_str(&file_contents);
+    let mut frame_set = FrameSet::from_str(&file_contents);
+    frame_set.command_set = command_set;
     let mut terminal = CrosstermTerminal::new();
     let screen = Screen::new(terminal.size());
     let mut app = App::new(frame_set, screen, maybe_path);
@@ -91,7 +111,7 @@ fn run_interactive(maybe_path: Option<String>) {
     }
 }
 
-fn run_batch(maybe_path: Option<&String>) {
+fn run_batch(maybe_path: Option<&String>, command_set: CommandSet) {
     let mut output = Vec::<String>::new();
 
     let file_contents = if let Some(path) = maybe_path {
@@ -125,7 +145,7 @@ fn run_batch(maybe_path: Option<&String>) {
             std::process::exit(1);
         });
 
-    let code = compile(&stdin_contents).unwrap_or_else(|err| {
+    let code = compile_for(&stdin_contents, command_set).unwrap_or_else(|err| {
         println!("{err}");
         for line in output.clone() {
             println!("{line}");
@@ -134,6 +154,7 @@ fn run_batch(maybe_path: Option<&String>) {
     });
 
     let mut frame_set = FrameSet::from_str(&file_contents);
+    frame_set.command_set = command_set;
     let outcome = frame_set.execute(&code);
 
     let failed = !matches!(
@@ -164,5 +185,24 @@ fn run_batch(maybe_path: Option<&String>) {
                 std::process::exit(1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_command_set_flag_wins() {
+        assert!(!Args::parse_from(["ludwig", "-O", "-o"]).new_cmds);
+        assert!(Args::parse_from(["ludwig", "-o", "-O"]).new_cmds);
+    }
+
+    #[test]
+    fn short_h_selects_highlighting_not_help() {
+        let args = Args::parse_from(["ludwig", "-M", "-h", "-I", "f.txt"]);
+        assert!(args.highlighting);
+        assert!(args.no_memory);
+        assert_eq!(args.file.as_deref(), Some("f.txt"));
     }
 }

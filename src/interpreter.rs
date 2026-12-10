@@ -7,7 +7,6 @@
 use crate::code::{
     CmdOp, CompiledCode, ExecOutcome, ExitHandler, ExitLevels, Instruction, RepeatCount,
 };
-use crate::compiler::compile;
 use crate::exec_context::{ExecutionContext, MAX_RECURSION_DEPTH, parse_span_name};
 use crate::frame::{
     CaseMode, EditCommands, LineFormatCommands, MotionCommands, PredicateCommands, SearchCommands,
@@ -213,7 +212,7 @@ fn execute_span(
         let Some(text) = ctx.read_span_or_frame_text(&span_name) else {
             return ExecOutcome::Failure;
         };
-        let Ok(code) = compile(&text) else {
+        let Ok(code) = ctx.frame_set.compile(&text) else {
             return ExecOutcome::Failure;
         };
         // Cache it.
@@ -240,7 +239,7 @@ fn execute_span(
             let Some(text) = ctx.read_span_or_frame_text(&span_name) else {
                 return ExecOutcome::Failure;
             };
-            let Ok(code) = compile(&text) else {
+            let Ok(code) = ctx.frame_set.compile(&text) else {
                 return ExecOutcome::Failure;
             };
             if let Some(span) = ctx.frame_set.get_span_mut(&span_name) {
@@ -381,6 +380,8 @@ fn dispatch_cmd(
         | CmdOp::UserKey
         | CmdOp::UserParent
         | CmdOp::UserSubprocess => dispatch_special_cmd(ctx, op, lead, tpars),
+
+        CmdOp::Noop => CmdResult::Success,
 
         // FIXME: remove this when everything is implemented
         _ => CmdResult::Failure(CmdFailure::NotImplemented),
@@ -586,7 +587,7 @@ fn dispatch_special_cmd(
                 return CmdResult::Failure(CmdFailure::SyntaxError);
             }
             let procedure = tpars[1].content.trim();
-            match compile(procedure) {
+            match ctx.frame_set.compile(procedure) {
                 Ok(code) => {
                     ctx.frame_set.user_key_bindings.insert(key_name, code);
                     CmdResult::Success
@@ -635,7 +636,7 @@ fn execute_file_execute(
     };
 
     // Compile the content.
-    let Ok(code) = compile(&content) else {
+    let Ok(code) = ctx.frame_set.compile(&content) else {
         return ExecOutcome::Failure;
     };
 
@@ -682,7 +683,7 @@ fn execute_cmd_string(
         return ExecOutcome::Success;
     }
 
-    let Ok(code) = compile(&text) else {
+    let Ok(code) = ctx.frame_set.compile(&text) else {
         return ExecOutcome::Failure;
     };
 

@@ -6,7 +6,6 @@
 
 use anyhow::Result;
 
-use crate::compiler;
 use crate::frame::{EditCommands, KeyboardMode};
 use crate::frame_set::FrameSet;
 use crate::keybind::{self, KeyAction, PromptAction};
@@ -130,7 +129,7 @@ impl App {
     /// the viewport is updated in place and the normal `fixup` call at the end of
     /// `handle_action` handles the subsequent terminal render.
     fn execute_command_string(&mut self, cmd_str: &str, terminal: &mut dyn Terminal) {
-        match compiler::compile(cmd_str) {
+        match self.frame_set.compile(cmd_str) {
             Ok(code) => {
                 self.execute_compiled_code(&code, terminal);
             }

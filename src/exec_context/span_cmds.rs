@@ -1,6 +1,5 @@
 //! Span commands: SD, SC, ST, SJ, SA, SI, SR.
 
-use crate::compiler::compile;
 use crate::marks::NUMBERED_MARK_RANGE;
 use crate::span::Span;
 use crate::{
@@ -360,7 +359,7 @@ impl ExecutionContext<'_> {
         };
 
         // Compile it.
-        let Ok(compiled) = compile(&text) else {
+        let Ok(compiled) = self.frame_set.compile(&text) else {
             return CmdResult::Failure(CmdFailure::SyntaxError);
         };
 

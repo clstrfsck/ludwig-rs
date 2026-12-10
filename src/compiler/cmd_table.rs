@@ -1,8 +1,9 @@
-//! Command registry: name-to-opcode table and leading-parameter validation.
+//! Command registry: per-command-set name tables, command attributes and
+//! leading-parameter validation.
 
-use anyhow::Result;
 use phf::{Map, phf_map};
 
+use super::CommandSet;
 use crate::code::CmdOp;
 
 macro_rules! lead_param_mask {
@@ -26,6 +27,7 @@ pub(super) enum LeadParamKind {
     Marker = 7,
 }
 
+#[derive(Debug, Clone, Copy)]
 pub(super) struct CmdInfo {
     pub(super) op: CmdOp,
     pub(super) allowed_leads: u8,
@@ -38,489 +40,396 @@ impl CmdInfo {
     }
 }
 
-/// Map of command names to their `CmdOp` and parameter requirements.
-/// Keep names sorted alphabetically for readability.
-const NAME_TO_OP_MAP: Map<&'static str, CmdInfo> = phf_map! {
-    "a" => CmdInfo {
-        op: CmdOp::Advance,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "c" => CmdInfo {
-        op: CmdOp::InsertChar,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint),
-        tpar_count: 0
-    },
-    "d" => CmdInfo {
-        op: CmdOp::DeleteChar,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "g" => CmdInfo {
-        op: CmdOp::Get,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint),
-        tpar_count: 1
-    },
-    "i" => CmdInfo {
-        op: CmdOp::InsertText,
-        allowed_leads: lead_param_mask!(None, Plus, Pint),
-        tpar_count: 1
-    },
-    "j" => CmdInfo {
-        op: CmdOp::Jump,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "l" => CmdInfo {
-        op: CmdOp::InsertLine,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint),
-        tpar_count: 0
-    },
-    "br" => CmdInfo {
-        op: CmdOp::Bridge,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 1
-    },
-    "fb" => CmdInfo {
-        op: CmdOp::FileRewind,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 0
-    },
-    "fe" => CmdInfo {
-        op: CmdOp::FileEdit,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 1
-    },
-    "fgb" => CmdInfo {
-        op: CmdOp::FileGlobalRewind,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 0
-    },
-    "fgi" => CmdInfo {
-        op: CmdOp::FileGlobalInput,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 1
-    },
-    "fgk" => CmdInfo {
-        op: CmdOp::FileGlobalKill,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 0
-    },
-    "fgo" => CmdInfo {
-        op: CmdOp::FileGlobalOutput,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 1
-    },
-    "fgr" => CmdInfo {
-        op: CmdOp::FileRead,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "fgw" => CmdInfo {
-        op: CmdOp::FileWrite,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "fi" => CmdInfo {
-        op: CmdOp::FileInput,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 1
-    },
-    "fk" => CmdInfo {
-        op: CmdOp::FileKill,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 0
-    },
-    "fo" => CmdInfo {
-        op: CmdOp::FileOutput,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 1
-    },
-    "fs" => CmdInfo {
-        op: CmdOp::FileSave,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 0
-    },
-    "ft" => CmdInfo {
-        op: CmdOp::FileTable,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 0
-    },
-    "fx" => CmdInfo {
-        op: CmdOp::FileExecute,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 1
-    },
-    "ed" => CmdInfo {
-        op: CmdOp::FrameEdit,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 1
-    },
-    "ek" => CmdInfo {
-        op: CmdOp::FrameKill,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 1
-    },
-    "en" => CmdInfo {
-        op: CmdOp::SpanExecuteNoRecompile,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 1
-    },
-    "eol" => CmdInfo {
-        op: CmdOp::EqualEol,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "ex" => CmdInfo {
-        op: CmdOp::SpanExecute,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 1
-    },
-    "eop" => CmdInfo {
-        op: CmdOp::EqualEop,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 0
-    },
-    "eof" => CmdInfo {
-        op: CmdOp::EqualEof,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 0
-    },
-    "eqc" => CmdInfo {
-        op: CmdOp::EqualColumn,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pindef, Nindef),
-        tpar_count: 1
-    },
-    "eqm" => CmdInfo {
-        op: CmdOp::EqualMark,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pindef, Nindef),
-        tpar_count: 1
-    },
-    "eqs" => CmdInfo {
-        op: CmdOp::EqualString,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pindef, Nindef),
-        tpar_count: 1
-    },
-    "ep" => CmdInfo {
-        op: CmdOp::FrameParameters,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 1
-    },
-    "er" => CmdInfo {
-        op: CmdOp::FrameReturn,
-        allowed_leads: lead_param_mask!(None, Plus, Pint),
-        tpar_count: 0
-    },
-    "k" => CmdInfo {
-        op: CmdOp::DeleteLine,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "m" => CmdInfo {
-        op: CmdOp::Mark,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint),
-        tpar_count: 0
-    },
-    "n" => CmdInfo {
-        op: CmdOp::Next,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint),
-        tpar_count: 1
-    },
-    "o" => CmdInfo {
-        op: CmdOp::OvertypeText,
-        allowed_leads: lead_param_mask!(None, Plus, Pint),
-        tpar_count: 1
-    },
-    "r" => CmdInfo {
-        op: CmdOp::Replace,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 2
-    },
-    "sa" => CmdInfo {
-        op: CmdOp::SpanAssign,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 2
-    },
-    "sc" => CmdInfo {
-        op: CmdOp::SpanCopy,
-        allowed_leads: lead_param_mask!(None, Plus, Pint),
-        tpar_count: 1
-    },
-    "sd" => CmdInfo {
-        op: CmdOp::SpanDefine,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Marker),
-        tpar_count: 1
-    },
-    "si" => CmdInfo {
-        op: CmdOp::SpanIndex,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "sj" => CmdInfo {
-        op: CmdOp::SpanJump,
-        allowed_leads: lead_param_mask!(None, Plus, Minus),
-        tpar_count: 1
-    },
-    "sr" => CmdInfo {
-        op: CmdOp::SpanCompile,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 1
-    },
-    "st" => CmdInfo {
-        op: CmdOp::SpanTransfer,
-        allowed_leads: lead_param_mask!(None, Plus),
-        tpar_count: 1
-    },
-    "sw" => CmdInfo {
-        op: CmdOp::SwapLine,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "wb" => CmdInfo {
-        op: CmdOp::WindowBackward,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "we" => CmdInfo {
-        op: CmdOp::WindowEnd,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "wf" => CmdInfo {
-        op: CmdOp::WindowForward,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "wl" => CmdInfo {
-        op: CmdOp::WindowLeft,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "wm" => CmdInfo {
-        op: CmdOp::WindowMiddle,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "wn" => CmdInfo {
-        op: CmdOp::WindowNew,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "wr" => CmdInfo {
-        op: CmdOp::WindowRight,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "wt" => CmdInfo {
-        op: CmdOp::WindowTop,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "sl" => CmdInfo {
-        op: CmdOp::SplitLine,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "ya" => CmdInfo {
-        op: CmdOp::WordAdvance,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "yd" => CmdInfo {
-        op: CmdOp::WordDelete,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "yc" => CmdInfo {
-        op: CmdOp::LineCentre,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "yf" => CmdInfo {
-        op: CmdOp::LineFill,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "yj" => CmdInfo {
-        op: CmdOp::LineJustify,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "yl" => CmdInfo {
-        op: CmdOp::LineLeft,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "yr" => CmdInfo {
-        op: CmdOp::LineRight,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "ys" => CmdInfo {
-        op: CmdOp::LineSquash,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "xa" => CmdInfo {
-        op: CmdOp::ExitAbort,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "xf" => CmdInfo {
-        op: CmdOp::ExitFailure,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "xs" => CmdInfo {
-        op: CmdOp::ExitSuccess,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "zd" => CmdInfo {
-        op: CmdOp::Down,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "zl" => CmdInfo {
-        op: CmdOp::Left,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "zr" => CmdInfo {
-        op: CmdOp::Right,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "zc" => CmdInfo {
-        op: CmdOp::Return,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker),
-        tpar_count: 0
-    },
-    "zu" => CmdInfo {
-        op: CmdOp::Up,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "zz" => CmdInfo {
-        op: CmdOp::Rubout,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "\"" => CmdInfo {
-        op: CmdOp::DittoUp,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "'" => CmdInfo {
-        op: CmdOp::DittoDown,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "{" => CmdInfo {
-        op: CmdOp::SetMarginLeft,
-        allowed_leads: lead_param_mask!(None, Minus),
-        tpar_count: 0
-    },
-    "}" => CmdInfo {
-        op: CmdOp::SetMarginRight,
-        allowed_leads: lead_param_mask!(None, Minus),
-        tpar_count: 0
-    },
-    "*e" => CmdInfo {
-        op: CmdOp::CaseEdit,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "*l" => CmdInfo {
-        op: CmdOp::CaseLow,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "*u" => CmdInfo {
-        op: CmdOp::CaseUp,
-        allowed_leads: lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "?" => CmdInfo {
-        op: CmdOp::InsertInvisible,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Pindef),
-        tpar_count: 0
-    },
-    "^" => CmdInfo {
-        op: CmdOp::ExecuteString,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 1
-    },
-    "q" => CmdInfo {
-        op: CmdOp::Quit,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "uc" => CmdInfo {
-        op: CmdOp::UserCommandIntroducer,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "v" => CmdInfo {
-        op: CmdOp::Verify,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 1
-    },
-    "wh" => CmdInfo {
-        op: CmdOp::WindowSetHeight,
-        allowed_leads: lead_param_mask!(None, Plus, Pint),
-        tpar_count: 0
-    },
-    "ws" => CmdInfo {
-        op: CmdOp::WindowScroll,
-        allowed_leads: lead_param_mask!(None, Plus, Pint, Nint, Pindef, Nindef),
-        tpar_count: 0
-    },
-    "wu" => CmdInfo {
-        op: CmdOp::WindowUpdate,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "zb" => CmdInfo {
-        op: CmdOp::Backtab,
-        allowed_leads: lead_param_mask!(None, Plus, Pint),
-        tpar_count: 0
-    },
-    "zh" => CmdInfo {
-        op: CmdOp::Home,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "zt" => CmdInfo {
-        op: CmdOp::Tab,
-        allowed_leads: lead_param_mask!(None, Plus, Pint),
-        tpar_count: 0
-    },
-    "uk" => CmdInfo {
-        op: CmdOp::UserKey,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 2
-    },
-    "up" => CmdInfo {
-        op: CmdOp::UserParent,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
-    "us" => CmdInfo {
-        op: CmdOp::UserSubprocess,
-        allowed_leads: lead_param_mask!(None),
-        tpar_count: 0
-    },
+/// Command names of the old command set, mapped to their opcodes.
+static OLD_NAMES: Map<&'static str, CmdOp> = phf_map! {
+    "a" => CmdOp::Advance,
+    "br" => CmdOp::Bridge,
+    "c" => CmdOp::InsertChar,
+    "d" => CmdOp::DeleteChar,
+    "ed" => CmdOp::FrameEdit,
+    "ek" => CmdOp::FrameKill,
+    "en" => CmdOp::SpanExecuteNoRecompile,
+    "eof" => CmdOp::EqualEof,
+    "eol" => CmdOp::EqualEol,
+    "eop" => CmdOp::EqualEop,
+    "ep" => CmdOp::FrameParameters,
+    "eqc" => CmdOp::EqualColumn,
+    "eqm" => CmdOp::EqualMark,
+    "eqs" => CmdOp::EqualString,
+    "er" => CmdOp::FrameReturn,
+    "ex" => CmdOp::SpanExecute,
+    "fb" => CmdOp::FileRewind,
+    "fe" => CmdOp::FileEdit,
+    "fgb" => CmdOp::FileGlobalRewind,
+    "fgi" => CmdOp::FileGlobalInput,
+    "fgk" => CmdOp::FileGlobalKill,
+    "fgo" => CmdOp::FileGlobalOutput,
+    "fgr" => CmdOp::FileRead,
+    "fgw" => CmdOp::FileWrite,
+    "fi" => CmdOp::FileInput,
+    "fk" => CmdOp::FileKill,
+    "fo" => CmdOp::FileOutput,
+    "fs" => CmdOp::FileSave,
+    "ft" => CmdOp::FileTable,
+    "fx" => CmdOp::FileExecute,
+    "g" => CmdOp::Get,
+    "i" => CmdOp::InsertText,
+    "j" => CmdOp::Jump,
+    "k" => CmdOp::DeleteLine,
+    "l" => CmdOp::InsertLine,
+    "m" => CmdOp::Mark,
+    "n" => CmdOp::Next,
+    "o" => CmdOp::OvertypeText,
+    "q" => CmdOp::Quit,
+    "r" => CmdOp::Replace,
+    "sa" => CmdOp::SpanAssign,
+    "sc" => CmdOp::SpanCopy,
+    "sd" => CmdOp::SpanDefine,
+    "si" => CmdOp::SpanIndex,
+    "sj" => CmdOp::SpanJump,
+    "sl" => CmdOp::SplitLine,
+    "sr" => CmdOp::SpanCompile,
+    "st" => CmdOp::SpanTransfer,
+    "sw" => CmdOp::SwapLine,
+    "uc" => CmdOp::UserCommandIntroducer,
+    "uk" => CmdOp::UserKey,
+    "up" => CmdOp::UserParent,
+    "us" => CmdOp::UserSubprocess,
+    "v" => CmdOp::Verify,
+    "wb" => CmdOp::WindowBackward,
+    "we" => CmdOp::WindowEnd,
+    "wf" => CmdOp::WindowForward,
+    "wh" => CmdOp::WindowSetHeight,
+    "wl" => CmdOp::WindowLeft,
+    "wm" => CmdOp::WindowMiddle,
+    "wn" => CmdOp::WindowNew,
+    "wr" => CmdOp::WindowRight,
+    "ws" => CmdOp::WindowScroll,
+    "wt" => CmdOp::WindowTop,
+    "wu" => CmdOp::WindowUpdate,
+    "xa" => CmdOp::ExitAbort,
+    "xf" => CmdOp::ExitFailure,
+    "xs" => CmdOp::ExitSuccess,
+    "ya" => CmdOp::WordAdvance,
+    "yc" => CmdOp::LineCentre,
+    "yd" => CmdOp::WordDelete,
+    "yf" => CmdOp::LineFill,
+    "yj" => CmdOp::LineJustify,
+    "yl" => CmdOp::LineLeft,
+    "yr" => CmdOp::LineRight,
+    "ys" => CmdOp::LineSquash,
+    "zb" => CmdOp::Backtab,
+    "zc" => CmdOp::Return,
+    "zd" => CmdOp::Down,
+    "zh" => CmdOp::Home,
+    "zl" => CmdOp::Left,
+    "zr" => CmdOp::Right,
+    "zt" => CmdOp::Tab,
+    "zu" => CmdOp::Up,
+    "zz" => CmdOp::Rubout,
+    "\"" => CmdOp::DittoUp,
+    "'" => CmdOp::DittoDown,
+    "*e" => CmdOp::CaseEdit,
+    "*l" => CmdOp::CaseLow,
+    "*u" => CmdOp::CaseUp,
+    "?" => CmdOp::InsertInvisible,
+    "^" => CmdOp::ExecuteString,
+    "{" => CmdOp::SetMarginLeft,
+    "}" => CmdOp::SetMarginRight,
 };
 
-/// Map a command name string to its [`CmdInfo`].
-pub(super) fn name_to_info(name: &str) -> Result<&'static CmdInfo> {
-    NAME_TO_OP_MAP
-        .get(name)
-        .ok_or_else(|| anyhow::anyhow!("Syntax error: unknown command '{}'.", name.to_uppercase()))
+/// Command names of the new command set, mapped to their opcodes.
+static NEW_NAMES: Map<&'static str, CmdOp> = phf_map! {
+    "ac" => CmdOp::Jump,
+    "al" => CmdOp::Advance,
+    "ao" => CmdOp::Bridge,
+    "ap" => CmdOp::AdvanceParagraph,
+    "as" => CmdOp::Noop,
+    "at" => CmdOp::Next,
+    "aw" => CmdOp::WordAdvance,
+    "bb" => CmdOp::Noop,
+    "bc" => CmdOp::Noop,
+    "bd" => CmdOp::Noop,
+    "bi" => CmdOp::Noop,
+    "bk" => CmdOp::Noop,
+    "bm" => CmdOp::Noop,
+    "bo" => CmdOp::Noop,
+    "cc" => CmdOp::InsertChar,
+    "cl" => CmdOp::InsertLine,
+    "dc" => CmdOp::DeleteChar,
+    "dl" => CmdOp::DeleteLine,
+    "dp" => CmdOp::DeleteParagraph,
+    "ds" => CmdOp::Noop,
+    "dw" => CmdOp::WordDelete,
+    "ed" => CmdOp::FrameEdit,
+    "ek" => CmdOp::FrameKill,
+    "eof" => CmdOp::EqualEof,
+    "eol" => CmdOp::EqualEol,
+    "eop" => CmdOp::EqualEop,
+    "ep" => CmdOp::FrameParameters,
+    "eqc" => CmdOp::EqualColumn,
+    "eql" => CmdOp::Noop,
+    "eqm" => CmdOp::EqualMark,
+    "eqs" => CmdOp::EqualString,
+    "er" => CmdOp::FrameReturn,
+    "fb" => CmdOp::FileRewind,
+    "fe" => CmdOp::FileEdit,
+    "fgb" => CmdOp::FileGlobalRewind,
+    "fgi" => CmdOp::FileGlobalInput,
+    "fgk" => CmdOp::FileGlobalKill,
+    "fgo" => CmdOp::FileGlobalOutput,
+    "fgr" => CmdOp::FileRead,
+    "fgw" => CmdOp::FileWrite,
+    "fi" => CmdOp::FileInput,
+    "fk" => CmdOp::FileKill,
+    "fo" => CmdOp::FileOutput,
+    "fs" => CmdOp::FileSave,
+    "ft" => CmdOp::FileTable,
+    "fx" => CmdOp::FileExecute,
+    "g" => CmdOp::Get,
+    "kb" => CmdOp::Backtab,
+    "kc" => CmdOp::Return,
+    "kd" => CmdOp::Down,
+    "kh" => CmdOp::Home,
+    "ki" => CmdOp::InsertMode,
+    "kl" => CmdOp::Left,
+    "km" => CmdOp::UserKey,
+    "ko" => CmdOp::OvertypeMode,
+    "kr" => CmdOp::Right,
+    "kt" => CmdOp::Tab,
+    "ku" => CmdOp::Up,
+    "kx" => CmdOp::Rubout,
+    "lr" => CmdOp::Noop,
+    "ls" => CmdOp::Noop,
+    "m" => CmdOp::Mark,
+    "op" => CmdOp::UserParent,
+    "os" => CmdOp::UserSubprocess,
+    "ox" => CmdOp::OpSysCommand,
+    "pc" => CmdOp::PositionColumn,
+    "pl" => CmdOp::PositionLine,
+    "q" => CmdOp::Quit,
+    "r" => CmdOp::Replace,
+    "sa" => CmdOp::SpanAssign,
+    "sc" => CmdOp::SpanCopy,
+    "sd" => CmdOp::SpanDefine,
+    "se" => CmdOp::SpanExecuteNoRecompile,
+    "sj" => CmdOp::SpanJump,
+    "sm" => CmdOp::SpanTransfer,
+    "sr" => CmdOp::SpanCompile,
+    "st" => CmdOp::SpanIndex,
+    "sx" => CmdOp::SpanExecute,
+    "tb" => CmdOp::SplitLine,
+    "tce" => CmdOp::CaseEdit,
+    "tcl" => CmdOp::CaseLow,
+    "tcu" => CmdOp::CaseUp,
+    "tfc" => CmdOp::LineCentre,
+    "tff" => CmdOp::LineFill,
+    "tfj" => CmdOp::LineJustify,
+    "tfl" => CmdOp::LineLeft,
+    "tfr" => CmdOp::LineRight,
+    "tfs" => CmdOp::LineSquash,
+    "ti" => CmdOp::InsertText,
+    "tn" => CmdOp::InsertInvisible,
+    "to" => CmdOp::OvertypeText,
+    "tr" => CmdOp::Noop,
+    "ts" => CmdOp::SwapLine,
+    "tx" => CmdOp::ExecuteString,
+    "uc" => CmdOp::UserCommandIntroducer,
+    "v" => CmdOp::Verify,
+    "wb" => CmdOp::WindowBackward,
+    "wc" => CmdOp::WindowMiddle,
+    "we" => CmdOp::WindowEnd,
+    "wf" => CmdOp::WindowForward,
+    "wh" => CmdOp::WindowSetHeight,
+    "wl" => CmdOp::WindowLeft,
+    "wm" => CmdOp::WindowScroll,
+    "wn" => CmdOp::WindowNew,
+    "wo" => CmdOp::Noop,
+    "wr" => CmdOp::WindowRight,
+    "ws" => CmdOp::Noop,
+    "wt" => CmdOp::WindowTop,
+    "wu" => CmdOp::WindowUpdate,
+    "xa" => CmdOp::ExitAbort,
+    "xf" => CmdOp::ExitFailure,
+    "xs" => CmdOp::ExitSuccess,
+    "\"" => CmdOp::DittoUp,
+    "'" => CmdOp::DittoDown,
+    "{" => CmdOp::SetMarginLeft,
+    "}" => CmdOp::SetMarginRight,
+};
+
+fn names(command_set: CommandSet) -> &'static Map<&'static str, CmdOp> {
+    match command_set {
+        CommandSet::Old => &OLD_NAMES,
+        CommandSet::New => &NEW_NAMES,
+    }
+}
+
+/// Allowed leading parameters and trailing parameter count for each opcode,
+/// shared by both command sets. `None` for opcodes the compiler cannot emit.
+fn attributes(op: CmdOp) -> Option<(u8, u8)> {
+    let any = lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef, Marker);
+    let any_but_marker = lead_param_mask!(None, Plus, Minus, Pint, Nint, Pindef, Nindef);
+    let counted = lead_param_mask!(None, Plus, Minus, Pint, Nint);
+    let directional = lead_param_mask!(None, Plus, Minus);
+    let forward_count = lead_param_mask!(None, Plus, Pint);
+    let forward_repeat = lead_param_mask!(None, Plus, Pint, Pindef);
+    let indefinite = lead_param_mask!(None, Plus, Minus, Pindef, Nindef);
+    let plus = lead_param_mask!(None, Plus);
+    let none = lead_param_mask!(None);
+
+    let attrs = match op {
+        CmdOp::Advance
+        | CmdOp::AdvanceParagraph
+        | CmdOp::DeleteChar
+        | CmdOp::DeleteLine
+        | CmdOp::DeleteParagraph
+        | CmdOp::ExitAbort
+        | CmdOp::ExitFailure
+        | CmdOp::ExitSuccess
+        | CmdOp::Jump
+        | CmdOp::Noop
+        | CmdOp::Return
+        | CmdOp::SwapLine => (any, 0),
+
+        CmdOp::CaseEdit
+        | CmdOp::CaseLow
+        | CmdOp::CaseUp
+        | CmdOp::DittoDown
+        | CmdOp::DittoUp
+        | CmdOp::WordAdvance
+        | CmdOp::WordDelete => (any_but_marker, 0),
+        CmdOp::Replace => (any_but_marker, 2),
+
+        CmdOp::InsertChar | CmdOp::InsertLine | CmdOp::Mark => (counted, 0),
+        CmdOp::Get | CmdOp::Next => (counted, 1),
+
+        CmdOp::EqualEof | CmdOp::EqualEop => (directional, 0),
+        CmdOp::Bridge
+        | CmdOp::FileEdit
+        | CmdOp::FileGlobalInput
+        | CmdOp::FileGlobalOutput
+        | CmdOp::FileInput
+        | CmdOp::FileOutput
+        | CmdOp::SpanJump => (directional, 1),
+
+        CmdOp::Backtab
+        | CmdOp::FrameReturn
+        | CmdOp::PositionColumn
+        | CmdOp::PositionLine
+        | CmdOp::Tab
+        | CmdOp::WindowSetHeight => (forward_count, 0),
+        CmdOp::InsertText | CmdOp::OvertypeText | CmdOp::SpanCopy => (forward_count, 1),
+
+        CmdOp::Down
+        | CmdOp::FileRead
+        | CmdOp::FileWrite
+        | CmdOp::InsertInvisible
+        | CmdOp::Left
+        | CmdOp::LineCentre
+        | CmdOp::LineFill
+        | CmdOp::LineJustify
+        | CmdOp::LineLeft
+        | CmdOp::LineRight
+        | CmdOp::LineSquash
+        | CmdOp::Right
+        | CmdOp::Rubout
+        | CmdOp::Up
+        | CmdOp::WindowBackward
+        | CmdOp::WindowForward
+        | CmdOp::WindowLeft
+        | CmdOp::WindowRight => (forward_repeat, 0),
+        CmdOp::SpanExecute | CmdOp::SpanExecuteNoRecompile => (forward_repeat, 1),
+
+        CmdOp::EqualEol => (indefinite, 0),
+        CmdOp::EqualColumn | CmdOp::EqualMark | CmdOp::EqualString => (indefinite, 1),
+
+        CmdOp::FileGlobalKill
+        | CmdOp::FileGlobalRewind
+        | CmdOp::FileKill
+        | CmdOp::FileRewind
+        | CmdOp::FileSave
+        | CmdOp::FileTable => (plus, 0),
+        CmdOp::FileExecute | CmdOp::SpanCompile | CmdOp::SpanTransfer => (plus, 1),
+        CmdOp::SpanAssign => (plus, 2),
+
+        CmdOp::Home
+        | CmdOp::InsertMode
+        | CmdOp::OvertypeMode
+        | CmdOp::Quit
+        | CmdOp::SpanIndex
+        | CmdOp::SplitLine
+        | CmdOp::UserCommandIntroducer
+        | CmdOp::UserParent
+        | CmdOp::UserSubprocess
+        | CmdOp::WindowEnd
+        | CmdOp::WindowMiddle
+        | CmdOp::WindowNew
+        | CmdOp::WindowTop
+        | CmdOp::WindowUpdate => (none, 0),
+        CmdOp::ExecuteString
+        | CmdOp::FrameEdit
+        | CmdOp::FrameKill
+        | CmdOp::FrameParameters
+        | CmdOp::OpSysCommand
+        | CmdOp::Verify => (none, 1),
+        CmdOp::UserKey => (none, 2),
+
+        CmdOp::SetMarginLeft | CmdOp::SetMarginRight => (lead_param_mask!(None, Minus), 0),
+        CmdOp::SpanDefine => (lead_param_mask!(None, Plus, Pint, Marker), 1),
+        CmdOp::WindowScroll => (lead_param_mask!(None, Plus, Pint, Nint, Pindef, Nindef), 0),
+
+        _ => return None,
+    };
+    Some(attrs)
+}
+
+/// Look up a lower-case command name in `command_set`.
+pub(super) fn name_to_info(command_set: CommandSet, name: &str) -> Option<CmdInfo> {
+    let op = *names(command_set).get(name)?;
+    let (allowed_leads, tpar_count) = attributes(op)?;
+    Some(CmdInfo {
+        op,
+        allowed_leads,
+        tpar_count,
+    })
 }
 
 /// Check if a character is valid in a command name.
 pub(super) fn is_command_char(ch: char) -> bool {
     matches!(ch, '\\' | '"' | '\'' | '*' | '{' | '}' | '?' | '^') || ch.is_ascii_alphabetic()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_named_command_has_attributes() {
+        for command_set in [CommandSet::Old, CommandSet::New] {
+            for (name, op) in names(command_set).entries() {
+                assert!(
+                    attributes(*op).is_some(),
+                    "{command_set:?} command {name:?} ({op:?}) has no attributes"
+                );
+            }
+        }
+    }
+
+    /// The compiler takes the first name that matches as it reads characters,
+    /// so a name that is a prefix of another would hide the longer one.
+    #[test]
+    fn no_name_is_a_prefix_of_another() {
+        for command_set in [CommandSet::Old, CommandSet::New] {
+            let table = names(command_set);
+            for short in table.keys() {
+                for long in table.keys() {
+                    assert!(
+                        short == long || !long.starts_with(short),
+                        "{command_set:?} command {short:?} hides {long:?}"
+                    );
+                }
+            }
+        }
+    }
 }

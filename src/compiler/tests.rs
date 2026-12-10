@@ -505,3 +505,66 @@ fn test_invalid_signed_lead() {
         );
     }
 }
+
+mod command_sets {
+    use crate::code::{CmdOp, Instruction};
+    use crate::compiler::{CommandSet, compile_for};
+    use crate::lead_param::LeadParam;
+
+    fn assert_single_cmd(
+        input: &str,
+        command_set: CommandSet,
+        want_op: CmdOp,
+        want_lead: LeadParam,
+    ) {
+        let code = compile_for(input, command_set)
+            .unwrap_or_else(|e| panic!("{command_set:?} {input}: {e}"));
+        match code.instructions() {
+            [Instruction::SimpleCmd { op, lead, .. }] => {
+                assert_eq!(*op, want_op, "{command_set:?} {input}");
+                assert_eq!(*lead, want_lead, "{command_set:?} {input}");
+            }
+            _ => panic!("{command_set:?} {input}: expected one simple command"),
+        }
+    }
+
+    #[test]
+    fn new_set_names() {
+        let new = CommandSet::New;
+        assert_single_cmd("AL", new, CmdOp::Advance, LeadParam::None);
+        assert_single_cmd("2AL", new, CmdOp::Advance, LeadParam::Pint(2));
+        assert_single_cmd("DC", new, CmdOp::DeleteChar, LeadParam::None);
+        assert_single_cmd("TB", new, CmdOp::SplitLine, LeadParam::None);
+        assert_single_cmd("TI/x/", new, CmdOp::InsertText, LeadParam::None);
+        assert_single_cmd("TCU", new, CmdOp::CaseUp, LeadParam::None);
+        assert_single_cmd("PC", new, CmdOp::PositionColumn, LeadParam::None);
+        assert_single_cmd("PL", new, CmdOp::PositionLine, LeadParam::None);
+        assert_single_cmd("OX/ls/", new, CmdOp::OpSysCommand, LeadParam::None);
+        assert_single_cmd("G/x/", new, CmdOp::Get, LeadParam::None);
+    }
+
+    #[test]
+    fn old_set_names() {
+        let old = CommandSet::Old;
+        assert_single_cmd("A", old, CmdOp::Advance, LeadParam::None);
+        assert_single_cmd("SL", old, CmdOp::SplitLine, LeadParam::None);
+        assert_single_cmd("I/x/", old, CmdOp::InsertText, LeadParam::None);
+        assert_single_cmd("*U", old, CmdOp::CaseUp, LeadParam::None);
+    }
+
+    #[test]
+    fn names_unique_to_one_set_are_rejected_by_the_other() {
+        for input in ["TI/x/", "TB"] {
+            assert!(
+                compile_for(input, CommandSet::Old).is_err(),
+                "old set accepted {input}"
+            );
+        }
+        for input in ["A", "I/x/", "SL", "*U", "?", "^/x/"] {
+            assert!(
+                compile_for(input, CommandSet::New).is_err(),
+                "new set accepted {input}"
+            );
+        }
+    }
+}

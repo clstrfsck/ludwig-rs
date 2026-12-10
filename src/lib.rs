@@ -26,4 +26,4 @@ mod trail_param;
 mod viewport;
 
 pub use code::ExecOutcome;
-pub use compiler::compile;
+pub use compiler::{CommandSet, compile, compile_for};

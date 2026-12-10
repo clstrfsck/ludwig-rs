@@ -3,7 +3,7 @@
 //! Transforms a textual command string into a tree-structured [`CompiledCode`].
 
 mod cmd_table;
-use cmd_table::{LeadParamKind, is_command_char, name_to_info};
+use cmd_table::{CmdInfo, LeadParamKind, is_command_char, name_to_info};
 
 #[cfg(test)]
 mod tests;
@@ -21,13 +21,33 @@ use crate::trail_param::TrailParam;
 
 const MAX_COUNT: usize = 65535;
 
-/// Compile a Ludwig command string into a [`CompiledCode`] tree.
+/// Selects which of Ludwig's two sets of command names the compiler accepts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CommandSet {
+    /// The original command names (`A`, `YA`, `*U`, ...), selected by `-o`.
+    #[default]
+    Old,
+    /// The revised command names (`AL`, `AW`, `TCU`, ...), selected by `-O`.
+    New,
+}
+
+/// Compile a Ludwig command string using the old command set.
 ///
 /// # Errors
 /// Returns an error if the input has invalid syntax or unknown commands.
 pub fn compile(input: &str) -> Result<CompiledCode> {
+    compile_for(input, CommandSet::Old)
+}
+
+/// Compile a Ludwig command string into a [`CompiledCode`] tree, recognising
+/// the command names of `command_set`.
+///
+/// # Errors
+/// Returns an error if the input has invalid syntax or unknown commands.
+pub fn compile_for(input: &str, command_set: CommandSet) -> Result<CompiledCode> {
     let mut compiler = Compiler {
         chars: input.chars().peekable(),
+        command_set,
     };
     let code = compiler.compile_sequence()?;
     compiler.skip_whitespace_and_comments();
@@ -39,6 +59,7 @@ pub fn compile(input: &str) -> Result<CompiledCode> {
 
 struct Compiler<'a> {
     chars: Peekable<Chars<'a>>,
+    command_set: CommandSet,
 }
 
 impl Compiler<'_> {
@@ -240,7 +261,7 @@ impl Compiler<'_> {
     }
 
     /// Parse a command name (1-3 chars, may start with `*` for prefix commands).
-    fn parse_command(&mut self) -> Result<&'static cmd_table::CmdInfo> {
+    fn parse_command(&mut self) -> Result<CmdInfo> {
         let mut name = String::new();
         // Collect up to 3 alphabetic chars
         while let Some(&ch) = self.chars.peek() {
@@ -248,7 +269,7 @@ impl Compiler<'_> {
                 name.push(ch.to_ascii_lowercase());
                 self.chars.next();
                 // Check if this is a known command name
-                if let Ok(info) = name_to_info(&name) {
+                if let Some(info) = name_to_info(self.command_set, &name) {
                     // If it's known, we can return it immediately
                     return Ok(info);
                 }
