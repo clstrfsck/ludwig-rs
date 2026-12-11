@@ -27,6 +27,17 @@ mod tests;
 // ScreenBackend trait
 // ---------------------------------------------------------------------------
 
+/// Terminal details reported by `?terminal-...?` trailing-parameter enquiries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalInfo {
+    /// Terminal type name.
+    pub name: String,
+    /// Width in columns.
+    pub width: usize,
+    /// Height in rows.
+    pub height: usize,
+}
+
 /// The interface between the interpreter and the display layer.
 ///
 /// Both batch mode ([`BatchScreenBackend`]) and interactive mode ([`Screen`])
@@ -55,6 +66,18 @@ pub trait ScreenBackend {
     /// In batch mode this writes directly to stdout. In interactive mode the
     /// line is buffered and displayed by `App` after execution completes.
     fn output_line(&mut self, msg: &str);
+
+    /// Terminal details reported by `?terminal-...?` enquiries.
+    ///
+    /// The default is what the Go port reports in batch mode: no name,
+    /// 80 columns and 4 rows.
+    fn terminal_info(&self) -> TerminalInfo {
+        TerminalInfo {
+            name: String::new(),
+            width: 80,
+            height: 4,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -124,6 +147,14 @@ pub struct Screen {
 impl ScreenBackend for Screen {
     fn text_height(&self) -> usize {
         self.viewport.params.height.saturating_sub(self.msg_rows)
+    }
+
+    fn terminal_info(&self) -> TerminalInfo {
+        TerminalInfo {
+            name: std::env::var("TERM").unwrap_or_default(),
+            width: self.viewport.params.width,
+            height: self.viewport.params.height,
+        }
     }
 
     fn handle_window_cmd(

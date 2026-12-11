@@ -12,6 +12,7 @@ use crate::screen::ScreenBackend;
 mod file_cmds;
 mod frame_cmds;
 mod span_cmds;
+mod tpar_analysis;
 
 pub(crate) use span_cmds::parse_span_name;
 

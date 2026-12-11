@@ -311,9 +311,47 @@ mod tests {
     }
 
     #[test]
+    fn test_nested_span_deref_in_insert() {
+        let (editor, outcome) = exec("", "SA/t/abc/ I/$t$/");
+        assert_eq!(outcome, ExecOutcome::Success);
+        assert!(
+            editor
+                .get_frame("LUDWIG")
+                .unwrap()
+                .text()
+                .starts_with("abc")
+        );
+    }
+
+    #[test]
+    fn test_nested_deref_of_undefined_span_fails() {
+        let (_, outcome) = exec("", "I/$nope$/");
+        assert_eq!(outcome, ExecOutcome::Failure);
+    }
+
+    #[test]
+    fn test_nested_exact_delimiters_are_stripped() {
+        let (editor, outcome) = exec("", "I/\"abc\"/");
+        assert_eq!(outcome, ExecOutcome::Success);
+        assert!(
+            editor
+                .get_frame("LUDWIG")
+                .unwrap()
+                .text()
+                .starts_with("abc")
+        );
+    }
+
+    #[test]
+    fn test_enquiry_is_reserved_in_old_command_set() {
+        let (_, outcome) = exec("", "I/?ludwig-version?/");
+        assert_eq!(outcome, ExecOutcome::Failure);
+    }
+
+    #[test]
     fn test_span_assign_span_ref() {
-        // SA/x/hello/ creates span x; SA$y$x$ sets y to the same content
-        let (editor, outcome) = exec("", "SA/x/hello/ SA$y$x$");
+        // SA/x/hello/ creates span x; SA/y/$x$/ sets y to the same content
+        let (editor, outcome) = exec("", "SA/x/hello/ SA/y/$x$/");
         assert_eq!(outcome, ExecOutcome::Success);
         let span_y = editor.get_span("Y").unwrap();
         let heap = editor.get_frame("HEAP").unwrap();

@@ -46,6 +46,11 @@ fn execute_instruction(ctx: &mut ExecutionContext, instr: &Instruction) -> ExecO
             tpars,
             exit_handler,
         } => {
+            let analysed = match ctx.analyse_tpars(*op, tpars) {
+                Ok(analysed) => analysed,
+                Err(outcome) => return apply_exit_handler(ctx, outcome, exit_handler.as_ref()),
+            };
+            let tpars: &[TrailParam] = &analysed;
             let outcome = match op {
                 CmdOp::SpanExecute => execute_span(ctx, *lead, tpars, true),
                 CmdOp::SpanExecuteNoRecompile => execute_span(ctx, *lead, tpars, false),

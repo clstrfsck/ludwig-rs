@@ -231,7 +231,7 @@ impl ExecutionContext<'_> {
     /// SA — Span Assign
     ///
     /// `SA/name/value/`   — assign literal text to span
-    /// `SA$name$refspan$` — assign contents of another span to this span
+    /// `SA/name/$ref$/`   — assign the text of span `ref` (via trailing-parameter analysis)
     ///
     /// If the span does not exist, it is created in the HEAP frame.
     /// If it exists, its content is replaced in-place.
@@ -244,16 +244,9 @@ impl ExecutionContext<'_> {
             return CmdResult::Failure(CmdFailure::SyntaxError);
         };
 
-        // Resolve value: span dereference if delim == '$', otherwise literal.
-        let value = if tpars[1].delim == '$' {
-            let ref_name = tpars[1].content.trim().to_uppercase();
-            match self.read_span_or_frame_text(&ref_name) {
-                Some(t) => t,
-                None => return CmdResult::Failure(CmdFailure::MarkNotDefined),
-            }
-        } else {
-            tpars[1].content.clone()
-        };
+        // Trailing-parameter analysis has already replaced a `$ref$` value
+        // with the text of span `ref`.
+        let value = tpars[1].content.clone();
 
         // Check whether the target span already exists.
         if self.frame_set.contains_span(&span_name) {
