@@ -283,6 +283,21 @@ mod tests {
     }
 
     #[test]
+    fn test_span_transfer_repoints_span_at_moved_text() {
+        let (editor, outcome) = exec("hello\n", "SA/x/world/ 5J ST/x/ SC/x/");
+        assert_eq!(outcome, ExecOutcome::Success);
+        assert_eq!(editor.to_string(), "helloworldworld\n");
+    }
+
+    #[test]
+    fn test_span_transfer_of_frame_moves_whole_frame() {
+        let (editor, outcome) = exec("abc\n", "ED/test/ I/span info/ ER ST/test/");
+        assert_eq!(outcome, ExecOutcome::Success);
+        assert_eq!(editor.to_string(), "span info\nabc\n");
+        assert_eq!(editor.get_frame("test").unwrap().to_string(), "");
+    }
+
+    #[test]
     fn test_span_jump_to_end() {
         // Define span, jump to its end
         let (editor, outcome) = exec("hello world\n", "1M 5J SD/s/ 0J SJ/s/");

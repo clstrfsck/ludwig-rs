@@ -121,63 +121,69 @@ impl ExecutionContext<'_> {
     /// ST — Span Transfer
     ///
     /// `ST/name/`
-    /// Moves the span's text from its source frame into the current frame at dot.
-    /// The span's source region is deleted; the span marks collapse to the same point.
+    /// Moves the text of span or frame `name` into the current frame at dot.
+    /// A span is re-pointed at the moved text; a frame is left empty.
     pub(crate) fn cmd_span_transfer(&mut self, lead: LeadParam, tpars: &[TrailParam]) -> CmdResult {
         if !matches!(lead, LeadParam::None | LeadParam::Plus) {
             return CmdResult::Failure(CmdFailure::SyntaxError);
         }
 
-        let Some(span_name) = parse_span_name(&tpars[0]) else {
+        let Some(name) = parse_span_name(&tpars[0]) else {
             return CmdResult::Failure(CmdFailure::SyntaxError);
         };
 
-        // Collect all needed info before any mutation.
-        let (text, src_frame_name, src_mark_start, src_mark_end, src_from, src_to) = {
-            let Some(span) = self.frame_set.get_span(&span_name) else {
-                return CmdResult::Failure(CmdFailure::OutOfRange);
-            };
-            let frame_name = span.frame_name.clone();
-            let mark_start = span.mark_start;
-            let mark_end = span.mark_end;
-            let Some(frame) = self.frame_set.get_frame(&frame_name) else {
-                return CmdResult::Failure(CmdFailure::OutOfRange);
-            };
-            let Some(from) = frame.get_mark(mark_start) else {
-                return CmdResult::Failure(CmdFailure::MarkNotDefined);
-            };
-            let Some(to) = frame.get_mark(mark_end) else {
-                return CmdResult::Failure(CmdFailure::MarkNotDefined);
-            };
-            let txt = {
-                let start_idx = frame.to_char_index(&from);
-                let end_idx = frame.to_char_index(&to);
-                if start_idx < end_idx {
-                    frame.slice(start_idx..end_idx)
-                } else {
-                    String::new()
-                }
-            };
-            (txt, frame_name, mark_start, mark_end, from, to)
-        };
+        if self.frame_set.contains_frame(&name) {
+            self.transfer_frame(&name)
+        } else {
+            self.transfer_span(&name)
+        }
+    }
 
-        // Delete from source frame.
-        {
-            let Some(src_frame) = self.frame_set.get_frame_mut(&src_frame_name) else {
-                return CmdResult::Failure(CmdFailure::OutOfRange);
-            };
-            src_frame.delete(src_from, src_to);
-            // After delete, both src_mark_start and src_mark_end are now at src_from.
-            // Reset them explicitly to be sure.
-            src_frame.set_mark_at(src_mark_start, src_from);
-            src_frame.set_mark_at(src_mark_end, src_from);
-            if !text.is_empty() {
-                src_frame.set_mark_at(MarkId::Modified, src_from);
-            }
+    fn transfer_frame(&mut self, name: &str) -> CmdResult {
+        // Moving a frame's text to a point inside itself leaves it unchanged.
+        if name == self.frame_set.current_name() {
+            return CmdResult::Success;
+        }
+        let text = self.frame_set.get_frame_mut(name).unwrap().take_text();
+        self.current_frame_mut().insert_copies(&text, 1);
+        CmdResult::Success
+    }
+
+    fn transfer_span(&mut self, name: &str) -> CmdResult {
+        let Some(span) = self.frame_set.get_span(name) else {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        };
+        let (src_frame_name, mark_start, mark_end) =
+            (span.frame_name.clone(), span.mark_start, span.mark_end);
+        let current_name = self.frame_set.current_name().to_string();
+        let same_frame = src_frame_name == current_name;
+
+        let Some(src_frame) = self.frame_set.get_frame_mut(&src_frame_name) else {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        };
+        let (Some(from), Some(to)) = (src_frame.get_mark(mark_start), src_frame.get_mark(mark_end))
+        else {
+            return CmdResult::Failure(CmdFailure::MarkNotDefined);
+        };
+        let text = src_frame.remove(from, to).unwrap_or_default();
+        if !text.is_empty() {
+            src_frame.set_mark_at(MarkId::Modified, from);
+        }
+        if !same_frame {
+            src_frame.unset_mark(mark_start);
+            src_frame.unset_mark(mark_end);
         }
 
-        self.current_frame_mut().insert_copies(&text, 1);
+        let frame = self.current_frame_mut();
+        frame.insert_copies(&text, 1);
+        let end = frame.dot();
+        let start = frame.get_mark(MarkId::Equals).unwrap_or(end);
+        frame.set_mark_at(mark_start, start);
+        frame.set_mark_at(mark_end, end);
 
+        if !same_frame {
+            self.frame_set.get_span_mut(name).unwrap().frame_name = current_name;
+        }
         CmdResult::Success
     }
 

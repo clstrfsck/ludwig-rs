@@ -418,6 +418,22 @@ impl Frame {
         Some(removed)
     }
 
+    /// Delete all of the frame's text and return it, ending with a line break
+    /// if there was any text. Marks collapse to the start of the frame.
+    pub fn take_text(&mut self) -> String {
+        let len = self.rope.len_chars();
+        if len == 0 {
+            return String::new();
+        }
+        let mut text = self.slice(0..len);
+        self.splice(0, len, "", EditKind::Text);
+        if !text.ends_with(['\n', '\r']) {
+            text.push('\n');
+        }
+        self.set_mark_at(MarkId::Modified, Position::new(0, 0));
+        text
+    }
+
     fn first_line_length(text: &str) -> usize {
         text.find(['\r', '\n']).unwrap_or(text.len())
     }
