@@ -58,6 +58,11 @@ fn execute_instruction(ctx: &mut ExecutionContext, instr: &Instruction) -> ExecO
                 CmdOp::ExecuteString => execute_cmd_string(ctx, *lead, tpars),
                 _ => {
                     let result = dispatch_cmd(ctx, *op, *lead, tpars);
+                    if let CmdResult::Failure(failure) = &result
+                        && let Some(msg) = failure.message()
+                    {
+                        ctx.screen.output_line(msg);
+                    }
                     if result.is_success() {
                         ExecOutcome::Success
                     } else {
@@ -434,7 +439,18 @@ fn dispatch_frame_cmd(
         CmdOp::Right => ctx.current_frame_mut().cmd_right(lead),
         CmdOp::Up => ctx.current_frame_mut().cmd_up(lead),
         CmdOp::Down => ctx.current_frame_mut().cmd_down(lead),
-        CmdOp::Return => ctx.current_frame_mut().cmd_return(lead),
+        CmdOp::Return => {
+            // With O=N in insert mode, ZC splits the line (count ignored),
+            // except on the null line where it behaves as a normal return.
+            let insert = ctx.frame_set.keyboard_mode == KeyboardMode::Insert;
+            let frame = ctx.current_frame_mut();
+            let on_null_line = frame.dot().line + 1 >= frame.line_count();
+            if insert && frame.options.newline && !on_null_line {
+                frame.cmd_split_line(LeadParam::None)
+            } else {
+                frame.cmd_return(lead)
+            }
+        }
         CmdOp::Rubout => {
             if ctx.frame_set.keyboard_mode == KeyboardMode::Insert {
                 ctx.current_frame_mut().cmd_rubout(lead)
@@ -464,8 +480,14 @@ fn dispatch_frame_cmd(
         CmdOp::LineCentre => ctx.current_frame_mut().cmd_line_centre(lead),
         CmdOp::LineLeft => ctx.current_frame_mut().cmd_line_left(lead),
         CmdOp::LineRight => ctx.current_frame_mut().cmd_line_right(lead),
-        CmdOp::DittoUp => ctx.current_frame_mut().cmd_ditto_up(lead),
-        CmdOp::DittoDown => ctx.current_frame_mut().cmd_ditto_down(lead),
+        CmdOp::DittoUp => {
+            let insert = ctx.frame_set.keyboard_mode == KeyboardMode::Insert;
+            ctx.current_frame_mut().cmd_ditto_up(lead, insert)
+        }
+        CmdOp::DittoDown => {
+            let insert = ctx.frame_set.keyboard_mode == KeyboardMode::Insert;
+            ctx.current_frame_mut().cmd_ditto_down(lead, insert)
+        }
         CmdOp::Tab => ctx.current_frame_mut().cmd_tab(lead),
         CmdOp::Backtab => ctx.current_frame_mut().cmd_backtab(lead),
         _ => unreachable!(),

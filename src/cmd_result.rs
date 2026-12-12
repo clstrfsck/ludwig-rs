@@ -34,6 +34,20 @@ pub enum CmdFailure {
     NoOutputFile,
     /// OX: the command could not be started, or wrote nothing.
     CommandFailed,
+    /// SD/ST/SJ/...: the named span does not exist.
+    NoSuchSpan,
+}
+
+impl CmdFailure {
+    /// The message Ludwig shows for this failure, if any. Failures without a
+    /// message (e.g. out of range) fail silently apart from COMMAND FAILED.
+    pub fn message(&self) -> Option<&'static str> {
+        match self {
+            CmdFailure::MarkNotDefined => Some("Mark Not Defined."),
+            CmdFailure::NoSuchSpan => Some("No such span."),
+            _ => None,
+        }
+    }
 }
 
 impl CmdResult {

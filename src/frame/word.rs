@@ -26,10 +26,10 @@ pub trait WordCommands {
     fn cmd_line_squeeze(&mut self, lead_param: LeadParam) -> CmdResult;
 
     /// Ditto Up ("): Copy character(s) from line above at current column.
-    fn cmd_ditto_up(&mut self, lead_param: LeadParam) -> CmdResult;
+    fn cmd_ditto_up(&mut self, lead_param: LeadParam, insert: bool) -> CmdResult;
 
     /// Ditto Down ('): Copy character(s) from line below at current column.
-    fn cmd_ditto_down(&mut self, lead_param: LeadParam) -> CmdResult;
+    fn cmd_ditto_down(&mut self, lead_param: LeadParam, insert: bool) -> CmdResult;
 }
 
 impl WordCommands for Frame {
@@ -200,54 +200,12 @@ impl WordCommands for Frame {
         }
     }
 
-    fn cmd_ditto_up(&mut self, lead_param: LeadParam) -> CmdResult {
-        let dot = self.dot();
-        if dot.line == 0 {
-            return CmdResult::Failure(CmdFailure::OutOfRange);
-        }
-        let count = match lead_param {
-            LeadParam::None | LeadParam::Plus => 1,
-            LeadParam::Pint(n) => n,
-            LeadParam::Pindef => {
-                let line_len = self.line_length_excluding_newline(dot.line - 1);
-                if dot.column <= line_len {
-                    line_len - dot.column
-                } else {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-            }
-            // FIXME: Negative values only work with overtype which is not implemented yet
-            LeadParam::Minus => return CmdResult::Failure(CmdFailure::NotImplemented),
-            LeadParam::Nint(_) => return CmdResult::Failure(CmdFailure::NotImplemented),
-            LeadParam::Nindef => return CmdResult::Failure(CmdFailure::NotImplemented),
-            LeadParam::Marker(_) => return CmdResult::Failure(CmdFailure::SyntaxError),
-        };
-        self.ditto(-1, count)
+    fn cmd_ditto_up(&mut self, lead_param: LeadParam, insert: bool) -> CmdResult {
+        self.ditto(-1, lead_param, insert)
     }
 
-    fn cmd_ditto_down(&mut self, lead_param: LeadParam) -> CmdResult {
-        let dot = self.dot();
-        if dot.line + 1 >= self.line_count() {
-            return CmdResult::Failure(CmdFailure::OutOfRange);
-        }
-        let count = match lead_param {
-            LeadParam::None | LeadParam::Plus => 1,
-            LeadParam::Pint(n) => n,
-            LeadParam::Pindef => {
-                let line_len = self.line_length_excluding_newline(dot.line + 1);
-                if dot.column <= line_len {
-                    line_len - dot.column
-                } else {
-                    return CmdResult::Failure(CmdFailure::OutOfRange);
-                }
-            }
-            // FIXME: Negative values only work with overtype which is not implemented yet
-            LeadParam::Minus => return CmdResult::Failure(CmdFailure::NotImplemented),
-            LeadParam::Nint(_) => return CmdResult::Failure(CmdFailure::NotImplemented),
-            LeadParam::Nindef => return CmdResult::Failure(CmdFailure::NotImplemented),
-            LeadParam::Marker(_) => return CmdResult::Failure(CmdFailure::SyntaxError),
-        };
-        self.ditto(1, count)
+    fn cmd_ditto_down(&mut self, lead_param: LeadParam, insert: bool) -> CmdResult {
+        self.ditto(1, lead_param, insert)
     }
 }
 
@@ -570,39 +528,93 @@ impl Frame {
     }
 
     /// Ditto: copy character(s) from line above (direction=-1) or below (direction=1).
-    fn ditto(&mut self, direction: isize, count: usize) -> CmdResult {
+    /// Ditto from the line above (`direction < 0`) or below (`direction > 0`).
+    ///
+    /// Mirrors Ludwig's caseditto:
+    /// - `+n`: copy `n` chars from dot rightwards; fails if they extend past
+    ///   the end of the other line (unless `n` is zero). Dot ends after them.
+    /// - `>`: copy from dot to the end of the other line.
+    /// - `-n`: copy the `n` chars left of dot; dot ends at the first of them.
+    /// - `<`: copy everything left of dot; dot ends at column 0.
+    ///
+    /// In insert mode the copy is inserted and negative forms are refused;
+    /// otherwise the copy overtypes the current line.
+    fn ditto(&mut self, direction: isize, lead_param: LeadParam, insert: bool) -> CmdResult {
         let dot = self.dot();
+
+        let backward = matches!(
+            lead_param,
+            LeadParam::Minus | LeadParam::Nint(_) | LeadParam::Nindef
+        );
+        if insert && backward {
+            // Go: "not allowed in insert mode"
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        }
 
         if direction < 0 && dot.line == 0 {
             return CmdResult::Failure(CmdFailure::OutOfRange);
         }
-
         let source_line = dot.line.saturating_add_signed(direction);
         if direction > 0 && source_line >= self.line_count() {
             return CmdResult::Failure(CmdFailure::OutOfRange);
         }
 
-        let source_line_len = self.line_length_excluding_newline(source_line);
-        let source_line_start = self.rope.line_to_char(source_line);
+        let other_len = self.line_length_excluding_newline(source_line);
+        let col = dot.column;
 
-        let original_dot = dot;
+        let (first_col, count, new_col) = match lead_param {
+            LeadParam::None | LeadParam::Plus | LeadParam::Pint(_) => {
+                let n = if let LeadParam::Pint(n) = lead_param {
+                    n
+                } else {
+                    1
+                };
+                if n != 0 && col + n > other_len {
+                    return CmdResult::Failure(CmdFailure::OutOfRange);
+                }
+                (col, n, col + n)
+            }
+            LeadParam::Pindef => {
+                if col > other_len {
+                    return CmdResult::Failure(CmdFailure::OutOfRange);
+                }
+                (col, other_len - col, other_len)
+            }
+            LeadParam::Minus | LeadParam::Nint(_) => {
+                let n = if let LeadParam::Nint(n) = lead_param {
+                    n
+                } else {
+                    1
+                };
+                if n > col {
+                    return CmdResult::Failure(CmdFailure::OutOfRange);
+                }
+                (col - n, n, col - n)
+            }
+            LeadParam::Nindef => (0, col, 0),
+            LeadParam::Marker(_) => return CmdResult::Failure(CmdFailure::SyntaxError),
+        };
 
-        // Copy `count` chars from the source line at dot.column
-        let mut chars_to_insert = String::new();
-        for i in 0..count {
-            let col = dot.column + i;
-            let ch = if col < source_line_len {
-                self.rope.char(source_line_start + col)
-            } else {
-                ' '
-            };
-            chars_to_insert.push(ch);
+        let start = self.rope.line_to_char(source_line);
+        let text: String = (first_col..first_col + count)
+            .map(|c| {
+                if c < other_len {
+                    self.rope.char(start + c)
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+
+        self.set_dot(Position::new(dot.line, first_col));
+        if insert {
+            self.insert(&text);
+        } else {
+            self.overtype(&text);
         }
-
-        // Insert at dot
-        self.insert(&chars_to_insert);
+        self.set_dot(Position::new(dot.line, new_col));
         self.set_mark(MarkId::Modified);
-        self.set_mark_at(MarkId::Equals, original_dot);
+        self.set_mark_at(MarkId::Equals, dot);
         CmdResult::Success
     }
 }

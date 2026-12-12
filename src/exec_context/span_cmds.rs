@@ -1,5 +1,7 @@
 //! Span commands: SD, SC, ST, SJ, SA, SI, SR.
 
+use std::path::Path;
+
 use crate::marks::NUMBERED_MARK_RANGE;
 use crate::span::Span;
 use crate::{
@@ -18,6 +20,70 @@ pub(crate) fn parse_span_name(tpar: &TrailParam) -> Option<String> {
         return None;
     }
     Some(name.to_uppercase())
+}
+
+/// Line-oriented builder for the SI and FT listings.
+///
+/// Follows the editor's line-mode output rules: name fields are truncated
+/// and padded to their width, all other text is written as-is.
+#[derive(Default)]
+pub(crate) struct Listing {
+    lines: Vec<String>,
+    current: String,
+}
+
+impl Listing {
+    /// Start a new page, which in line mode is two blank lines.
+    pub(crate) fn home(&mut self) {
+        self.newline();
+        self.newline();
+    }
+
+    /// Append `s` after `indent` spaces.
+    pub(crate) fn text(&mut self, indent: usize, s: &str) {
+        self.current.extend(std::iter::repeat_n(' ', indent));
+        self.current.push_str(s);
+    }
+
+    /// Append `s` after `indent` spaces, truncated and padded to `width`.
+    pub(crate) fn field(&mut self, indent: usize, s: &str, width: usize) {
+        self.text(indent, "");
+        let mut len = 0;
+        for c in s.chars().take(width) {
+            self.current.push(c);
+            len += 1;
+        }
+        self.current.extend(std::iter::repeat_n(' ', width - len));
+    }
+
+    /// End the current line.
+    pub(crate) fn newline(&mut self) {
+        self.lines.push(std::mem::take(&mut self.current));
+    }
+
+    /// The completed lines, including any unterminated final line.
+    pub(crate) fn finish(mut self) -> Vec<String> {
+        if !self.current.is_empty() {
+            self.newline();
+        }
+        self.lines
+    }
+}
+
+/// A file name shortened to at most `max_len` characters (minimum 5) by
+/// replacing the middle with `---`.
+pub(crate) fn file_name(path: &Path, max_len: usize) -> String {
+    let max_len = max_len.max(5);
+    let name = path.to_string_lossy();
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= max_len {
+        return name.into_owned();
+    }
+    let tail_len = (max_len - 3) / 2;
+    let head_len = max_len - 3 - tail_len;
+    let head: String = chars[..head_len].iter().collect();
+    let tail: String = chars[chars.len() - tail_len..].iter().collect();
+    format!("{head}---{tail}")
 }
 
 impl ExecutionContext<'_> {
@@ -53,7 +119,7 @@ impl ExecutionContext<'_> {
                     old_frame.unset_mark(old_span.mark_end);
                     return CmdResult::Success;
                 }
-                return CmdResult::Failure(CmdFailure::OutOfRange);
+                return CmdResult::Failure(CmdFailure::NoSuchSpan);
             }
             _ => return CmdResult::Failure(CmdFailure::SyntaxError),
         };
@@ -151,7 +217,7 @@ impl ExecutionContext<'_> {
 
     fn transfer_span(&mut self, name: &str) -> CmdResult {
         let Some(span) = self.frame_set.get_span(name) else {
-            return CmdResult::Failure(CmdFailure::OutOfRange);
+            return CmdResult::Failure(CmdFailure::NoSuchSpan);
         };
         let (src_frame_name, mark_start, mark_end) =
             (span.frame_name.clone(), span.mark_start, span.mark_end);
@@ -205,7 +271,7 @@ impl ExecutionContext<'_> {
 
         let (target_pos, span_frame_name) = {
             let Some(span) = self.frame_set.get_span(&span_name) else {
-                return CmdResult::Failure(CmdFailure::OutOfRange);
+                return CmdResult::Failure(CmdFailure::NoSuchSpan);
             };
             let Some(frame) = self.frame_set.get_frame(&span.frame_name) else {
                 return CmdResult::Failure(CmdFailure::OutOfRange);
@@ -317,24 +383,127 @@ impl ExecutionContext<'_> {
 
     /// SI — Span Index
     ///
-    /// Prints a listing of all spans and frames to stdout.
+    /// Lists all spans, each with the start of its text, then all frames with
+    /// their input and output files. A new page (with its heading repeated)
+    /// is started whenever the listing would overflow the terminal height.
     pub(crate) fn cmd_span_index(&mut self) -> CmdResult {
-        let names = self.frame_set.sorted_span_names();
-        for name in names {
-            let preview = match self.read_span_or_frame_text(name) {
-                Some(t) => {
-                    let first_line = t.lines().next().unwrap_or("").to_string();
-                    if first_line.len() > 31 || t.contains('\n') {
-                        format!("{}...", &first_line[..first_line.len().min(28)])
-                    } else {
-                        first_line
-                    }
+        let height = self.screen.terminal_info().height;
+        // A page is full once it holds more than `height - 2` lines.
+        let page_full = |count: usize| count + 2 > height;
+
+        let mut out = Listing::default();
+        out.home();
+        out.newline();
+        out.text(0, "Spans");
+        out.newline();
+        out.text(0, "=====");
+        out.newline();
+        let mut line_count = 3;
+        let mut have_span = false;
+        for name in self.frame_set.sorted_span_names() {
+            have_span = true;
+            if page_full(line_count) {
+                out.home();
+                out.newline();
+                out.text(0, "Spans");
+                out.newline();
+                out.text(0, "=====");
+                out.newline();
+                line_count = 3;
+            }
+            out.field(0, name, MAX_SPAN_NAME_LEN);
+            out.text(0, " : ");
+            let (start, more) = self.span_index_preview(name);
+            out.field(0, &start, MAX_SPAN_NAME_LEN);
+            if more {
+                out.text(1, "...");
+            }
+            out.newline();
+            line_count += 1;
+        }
+        if !have_span {
+            out.text(10, "<none>");
+            out.newline();
+            line_count += 1;
+        }
+
+        let spans_count = line_count;
+        let mut first_page = true;
+        line_count = height;
+        for name in self.frame_set.sorted_frame_names() {
+            if page_full(line_count) {
+                if !first_page {
+                    out.home();
                 }
-                None => String::from("<undefined>"),
-            };
-            self.screen.output_line(&format!("{name:<32} {preview}"));
+                out.newline();
+                out.text(0, "Frames");
+                out.newline();
+                out.text(0, "======");
+                out.newline();
+                if first_page {
+                    line_count = spans_count + 3;
+                    first_page = false;
+                } else {
+                    line_count = 3;
+                }
+            }
+            out.field(0, name, MAX_SPAN_NAME_LEN);
+            out.newline();
+            line_count += 1;
+            if let Some(path) = self.frame_set.frame_input_path(name) {
+                out.text(0, "  Input:  ");
+                out.text(0, &file_name(path, 70));
+                out.newline();
+                line_count += 1;
+            }
+            if let Some(path) = self.frame_set.frame_output_path(name) {
+                out.text(0, "  Output: ");
+                out.text(0, &file_name(path, 70));
+                out.newline();
+                line_count += 1;
+            }
+        }
+
+        for line in out.finish() {
+            self.screen.output_line(&line);
         }
         CmdResult::Success
+    }
+
+    /// The start of span `name`'s text as shown by SI, and whether the span
+    /// continues past what is shown.
+    ///
+    /// At most one span-name width of text is taken, and never more than the
+    /// rest of the span's first line.
+    fn span_index_preview(&self, name: &str) -> (String, bool) {
+        let Some(span) = self.frame_set.get_span(name) else {
+            return (String::new(), false);
+        };
+        let Some(frame) = self.frame_set.get_frame(&span.frame_name) else {
+            return (String::new(), false);
+        };
+        let (Some(start), Some(end)) = (
+            frame.get_mark(span.mark_start),
+            frame.get_mark(span.mark_end),
+        ) else {
+            return (String::new(), false);
+        };
+
+        let mut more = start.line != end.line;
+        let line_len = frame.line_length_excluding_newline(start.line);
+        if start.column >= line_len {
+            return (String::new(), more);
+        }
+        let rest_of_line = line_len - start.column;
+        let count = if more {
+            rest_of_line.min(MAX_SPAN_NAME_LEN)
+        } else {
+            let width = end.column.saturating_sub(start.column);
+            more = width > MAX_SPAN_NAME_LEN;
+            width.min(MAX_SPAN_NAME_LEN).min(rest_of_line)
+        };
+        let from = frame.to_char_index(&start);
+        (frame.slice(from..from + count), more)
     }
 
     /// SR — Span Recompile

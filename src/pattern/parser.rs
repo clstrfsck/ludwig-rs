@@ -278,6 +278,14 @@ impl Parser<'_> {
                 };
                 Ok(Element::MarkCheck(MarkId::Numbered(digit)))
             }
+            Some(&'=') => {
+                self.chars.next();
+                Ok(Element::MarkCheck(MarkId::Equals))
+            }
+            Some(&'%') => {
+                self.chars.next();
+                Ok(Element::MarkCheck(MarkId::Modified))
+            }
             Some(&'$' | &'&') => Err(PatternError::DereferenceNotSupported),
             Some(&'-') => {
                 self.chars.next();

@@ -309,10 +309,14 @@ impl Frame {
 
     fn cmd_del_to_mark(&mut self, mark_id: MarkId, removed: &mut String) -> CmdResult {
         if let Some(mark_pos) = self.get_mark(mark_id) {
+            let start = std::cmp::min(self.dot(), mark_pos);
             if let Some(text) = self.remove(self.dot(), mark_pos) {
                 removed.push_str(&text);
                 self.set_mark(MarkId::Modified);
             }
+            // Dot always ends at the start of the range, even when the range
+            // lay entirely in virtual space and nothing was removed.
+            self.set_dot(start);
             self.unset_mark(MarkId::Equals);
             CmdResult::Success
         } else {

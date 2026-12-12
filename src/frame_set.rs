@@ -72,6 +72,9 @@ pub struct FrameSet {
     pub user_key_bindings: HashMap<String, CompiledCode>,
     /// Command names recognised when compiling command strings.
     pub command_set: CommandSet,
+    /// The file named on the command line, which the main frame is written
+    /// back to on exit.
+    pub main_output_path: Option<std::path::PathBuf>,
 }
 
 impl FrameSet {
@@ -112,6 +115,7 @@ impl FrameSet {
             subprocess_requested: false,
             user_key_bindings: HashMap::new(),
             command_set: CommandSet::default(),
+            main_output_path: None,
         }
     }
 
@@ -282,6 +286,36 @@ impl FrameSet {
     #[must_use]
     pub fn sorted_frame_names(&self) -> Vec<&str> {
         self.frames.sorted_names()
+    }
+
+    /// Path of the input file attached to frame `name`, if any.
+    #[must_use]
+    pub fn frame_input_path(&self, name: &str) -> Option<&std::path::Path> {
+        self.get_frame(name)?
+            .input_file
+            .as_ref()
+            .map(|fh| fh.path.as_path())
+    }
+
+    /// Path of the output file for frame `name`, if any.
+    ///
+    /// Unless it has an output file of its own, the main frame reports the
+    /// file named on the command line.
+    #[must_use]
+    pub fn frame_output_path(&self, name: &str) -> Option<&std::path::Path> {
+        let frame = self.get_frame(name)?;
+        match &frame.output_file {
+            Some(fh) => Some(fh.path.as_path()),
+            None if normalise(name) == DEFAULT_FRAME_NAME => self.main_output_path.as_deref(),
+            None => None,
+        }
+    }
+
+    /// Whether frame `name` has been modified.
+    #[must_use]
+    pub fn frame_modified(&self, name: &str) -> bool {
+        self.get_frame(name)
+            .is_some_and(|f| f.get_mark(MarkId::Modified).is_some())
     }
 
     /// Allocate two fresh `SpanBound` mark IDs. IDs are monotone and never reused.

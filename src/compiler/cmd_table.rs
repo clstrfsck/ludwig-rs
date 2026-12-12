@@ -376,7 +376,7 @@ fn attributes(op: CmdOp) -> Option<(u8, u8)> {
         CmdOp::UserKey => (none, 2),
 
         CmdOp::SetMarginLeft | CmdOp::SetMarginRight => (lead_param_mask!(None, Minus), 0),
-        CmdOp::SpanDefine => (lead_param_mask!(None, Plus, Pint, Marker), 1),
+        CmdOp::SpanDefine => (lead_param_mask!(None, Plus, Minus, Pint, Marker), 1),
         CmdOp::WindowScroll => (lead_param_mask!(None, Plus, Pint, Nint, Pindef, Nindef), 0),
 
         _ => return None,

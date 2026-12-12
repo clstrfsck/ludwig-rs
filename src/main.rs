@@ -66,7 +66,7 @@ fn main() {
         if std::path::Path::new(&s).exists() {
             fs::canonicalize(&s).unwrap().to_string_lossy().to_string()
         } else {
-            s
+            std::path::absolute(&s).map_or(s, |p| p.to_string_lossy().to_string())
         }
     });
 
@@ -99,6 +99,7 @@ fn run_interactive(maybe_path: Option<String>, command_set: CommandSet) {
 
     let mut frame_set = FrameSet::from_str(&file_contents);
     frame_set.command_set = command_set;
+    frame_set.main_output_path = maybe_path.as_ref().map(std::path::PathBuf::from);
     let mut terminal = CrosstermTerminal::new();
     let screen = Screen::new(terminal.size());
     let mut app = App::new(frame_set, screen, maybe_path);
@@ -114,15 +115,14 @@ fn run_interactive(maybe_path: Option<String>, command_set: CommandSet) {
 fn run_batch(maybe_path: Option<&String>, command_set: CommandSet) {
     let mut output = Vec::<String>::new();
 
-    let file_contents = if let Some(path) = maybe_path {
-        let file_contents = if std::path::Path::new(path).exists() {
-            fs::read_to_string(path).unwrap_or_else(|err| {
-                eprintln!("Failed to read {path}: {err}");
-                std::process::exit(1);
-            })
-        } else {
-            String::new()
-        };
+    // A command-line file that does not exist yet has no input to close.
+    let file_contents = if let Some(path) = maybe_path
+        && std::path::Path::new(path).exists()
+    {
+        let file_contents = fs::read_to_string(path).unwrap_or_else(|err| {
+            eprintln!("Failed to read {path}: {err}");
+            std::process::exit(1);
+        });
         output.push(format!(
             "{path} closed ({} line{} read).",
             file_contents.lines().count(),
@@ -155,6 +155,7 @@ fn run_batch(maybe_path: Option<&String>, command_set: CommandSet) {
 
     let mut frame_set = FrameSet::from_str(&file_contents);
     frame_set.command_set = command_set;
+    frame_set.main_output_path = maybe_path.map(std::path::PathBuf::from);
     let outcome = frame_set.execute(&code);
 
     let failed = !matches!(

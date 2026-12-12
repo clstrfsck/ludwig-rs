@@ -161,6 +161,10 @@ impl Compiler<'_> {
         if !cmd.allows_lead(kind) {
             bail!("Syntax error.");
         }
+        // A zero count is meaningless for G (Go rejects it as a syntax error).
+        if cmd.op == CmdOp::Get && lead == LeadParam::Pint(0) {
+            bail!("Syntax error.");
+        }
 
         // Parse trailing parameters if needed.
         // For multi-tpar commands (like R/search/replace/), all tpars share the

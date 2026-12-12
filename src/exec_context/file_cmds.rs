@@ -1,6 +1,7 @@
 //! File I/O commands: FI, FO, FE, FK, FB, FS, FT, FX, FGI, FGO, FGR, FGW, FGB, FGK.
 
 use std::fmt::Write;
+use std::path::Path;
 
 use crate::file_io;
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
 };
 
 use super::ExecutionContext;
+use super::span_cmds::{Listing, file_name};
 
 impl ExecutionContext<'_> {
     /// FI — File Input
@@ -328,10 +330,65 @@ impl ExecutionContext<'_> {
 
     /// FT — File Table
     ///
-    /// Displays the file table (no-op in batch mode).
+    /// Lists every open file: frame input (FI) and output (FO) files, then
+    /// the global input (FGI) and output (FGO) files. Each row shows whether
+    /// the file is at end of file, whether its frame is modified, the frame
+    /// name and the file name.
     pub(crate) fn cmd_file_table(&mut self, _lead: LeadParam) -> CmdResult {
-        // No-op in batch mode; interactive display deferred to Phase 10.
+        let frames = &*self.frame_set;
+        let mut out = Listing::default();
+        out.home();
+        out.text(0, "Usage   Mod Frame  Filename");
+        out.newline();
+        out.text(0, "------- --- ------ --------");
+        out.newline();
+        out.newline();
+        for name in frames.sorted_frame_names() {
+            let modified = frames.frame_modified(name);
+            if let Some(fh) = frames.get_frame(name).and_then(|f| f.input_file.as_ref()) {
+                Self::file_table_row(&mut out, "FI ", fh.at_eof, modified, Some(name), &fh.path);
+            }
+            if let Some(path) = frames.frame_output_path(name) {
+                Self::file_table_row(&mut out, "FO ", false, modified, Some(name), path);
+            }
+        }
+        if let Some(fh) = &frames.global_input {
+            Self::file_table_row(&mut out, "FGI", fh.at_eof, false, None, &fh.path);
+        }
+        if let Some(fh) = &frames.global_output {
+            Self::file_table_row(&mut out, "FGO", fh.at_eof, false, None, &fh.path);
+        }
+
+        for line in out.finish() {
+            self.screen.output_line(&line);
+        }
         CmdResult::Success
+    }
+
+    /// One FT row. Frame names longer than the column continue the row on
+    /// the next line.
+    fn file_table_row(
+        out: &mut Listing,
+        usage: &str,
+        eof: bool,
+        modified: bool,
+        frame_name: Option<&str>,
+        path: &Path,
+    ) {
+        /// Room for the file name; line-mode output does not shorten it.
+        const FILE_NAME_ROOM: usize = 1024;
+
+        out.text(0, usage);
+        out.text(1, if eof { "EOF" } else { "   " });
+        out.text(1, if modified { " * " } else { "   " });
+        let name = frame_name.unwrap_or("      ");
+        out.field(1, name, name.len().max(6));
+        if name.len() > 6 {
+            out.newline();
+            out.text(0, &" ".repeat(18));
+        }
+        out.text(1, &file_name(path, FILE_NAME_ROOM));
+        out.newline();
     }
 
     /// FGI — Global File Input
