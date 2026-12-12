@@ -13,10 +13,6 @@ pub enum KeyAction {
     Command(String),
     /// Enter command input mode (command introducer).
     CommandIntroducer,
-    /// Quit the editor.
-    Quit,
-    /// Save the file.
-    Save,
     /// Toggle insert/overtype mode.
     ToggleMode,
     /// Terminal was resized.
@@ -27,6 +23,10 @@ pub enum KeyAction {
 
 /// The key name of the command introducer until `EP C=` changes it.
 pub const DEFAULT_COMMAND_INTRODUCER: &str = "\\";
+
+fn cmd(s: &str) -> KeyAction {
+    KeyAction::Command(s.to_string())
+}
 
 /// Resolve a `KeyEvent` to a `KeyAction`.
 ///
@@ -42,31 +42,40 @@ pub fn resolve_key(key: KeyEvent, introducer: &str) -> KeyAction {
         return KeyAction::CommandIntroducer;
     }
 
-    // Ctrl combinations
+    // Ctrl combinations (Ludwig default key bindings).
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
-            KeyCode::Char('q') => KeyAction::Quit,
-            KeyCode::Char('s') => KeyAction::Save,
+            KeyCode::Char('b') => cmd("WB"),
+            KeyCode::Char('d') => cmd("D"),
+            KeyCode::Char('e') => cmd("WE"),
+            KeyCode::Char('f') => cmd("WF"),
+            KeyCode::Char('k') => cmd("K"),
+            KeyCode::Char('l') => cmd("L"),
+            KeyCode::Char('n') => cmd("WN"),
+            KeyCode::Char('r') => cmd("ZR"),
+            KeyCode::Char('t') => cmd("WT"),
+            KeyCode::Char('u') => cmd("ZU"),
+            KeyCode::Char('z') => cmd("UP"),
             _ => KeyAction::Ignore,
         };
     }
 
     match key.code {
         // Arrow keys -> cursor movement
-        KeyCode::Up => KeyAction::Command("ZU".to_string()),
-        KeyCode::Down => KeyAction::Command("ZD".to_string()),
-        KeyCode::Left => KeyAction::Command("ZL".to_string()),
-        KeyCode::Right => KeyAction::Command("ZR".to_string()),
+        KeyCode::Up => cmd("ZU"),
+        KeyCode::Down => cmd("ZD"),
+        KeyCode::Left => cmd("ZL"),
+        KeyCode::Right => cmd("ZR"),
 
         // Editing keys
-        KeyCode::Backspace => KeyAction::Command("ZZ".to_string()),
-        KeyCode::Delete => KeyAction::Command("D".to_string()),
-        KeyCode::Enter => KeyAction::Command("ZC".to_string()),
-        KeyCode::Tab => KeyAction::Command("ZT".to_string()), // TODO: proper tab handling
-        KeyCode::Home => KeyAction::Command(">ZL".to_string()),
-        KeyCode::End => KeyAction::Command(">ZR".to_string()),
-        KeyCode::PageUp => KeyAction::Command("WB".to_string()),
-        KeyCode::PageDown => KeyAction::Command("WF".to_string()),
+        KeyCode::Backspace => cmd("ZZ"),
+        KeyCode::Delete => cmd("D"),
+        KeyCode::Enter => cmd("ZC"),
+        KeyCode::Tab => cmd("ZT"), // TODO: proper tab handling
+        KeyCode::Home => cmd(">ZL"),
+        KeyCode::End => cmd(">ZR"),
+        KeyCode::PageUp => cmd("WB"),
+        KeyCode::PageDown => cmd("WF"),
 
         // Insert key toggles insert/overtype
         KeyCode::Insert => KeyAction::ToggleMode,
@@ -224,9 +233,46 @@ mod tests {
         assert_eq!(resolve(key(KeyCode::Char('a'))), KeyAction::InsertChar('a'));
     }
 
+    const CTRL_COMMANDS: &[(char, &str)] = &[
+        ('b', "WB"),
+        ('d', "D"),
+        ('e', "WE"),
+        ('f', "WF"),
+        ('k', "K"),
+        ('l', "L"),
+        ('n', "WN"),
+        ('r', "ZR"),
+        ('t', "WT"),
+        ('u', "ZU"),
+        ('z', "UP"),
+    ];
+
     #[test]
-    fn test_ctrl_q_quit() {
-        assert_eq!(resolve(ctrl_key('q')), KeyAction::Quit);
+    fn test_ctrl_default_bindings() {
+        for &(ch, cmd) in CTRL_COMMANDS {
+            assert_eq!(
+                resolve(ctrl_key(ch)),
+                KeyAction::Command(cmd.to_string()),
+                "Ctrl-{ch}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_ctrl_default_bindings_compile() {
+        for &(ch, cmd) in CTRL_COMMANDS {
+            assert!(
+                crate::compiler::compile(cmd).is_ok(),
+                "Ctrl-{ch} -> {cmd} does not compile"
+            );
+        }
+    }
+
+    #[test]
+    fn test_unbound_ctrl_keys_ignored() {
+        for ch in ['g', 'q', 's', 'x'] {
+            assert_eq!(resolve(ctrl_key(ch)), KeyAction::Ignore, "Ctrl-{ch}");
+        }
     }
 
     #[test]

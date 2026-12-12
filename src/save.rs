@@ -1,4 +1,4 @@
-//! Shared file-save helper used by both batch mode and interactive Ctrl-S.
+//! Shared file-save helper used by both batch mode and interactive quit.
 
 use std::io;
 use std::path::Path;

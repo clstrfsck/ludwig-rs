@@ -113,12 +113,6 @@ impl App {
             KeyAction::CommandIntroducer => {
                 self.command_input(terminal);
             }
-            KeyAction::Quit => {
-                self.handle_quit(terminal);
-            }
-            KeyAction::Save => {
-                self.handle_save(terminal);
-            }
             KeyAction::ToggleMode => {
                 self.frame_set.keyboard_mode = match self.frame_set.keyboard_mode {
                     KeyboardMode::Insert => KeyboardMode::Overtype,
@@ -188,65 +182,6 @@ impl App {
                 self.screen.show_message(terminal, &format!("Error: {e}"));
                 terminal.beep();
             }
-        }
-    }
-
-    /// Handle quit.
-    fn handle_quit(&mut self, terminal: &mut dyn Terminal) {
-        if self.frame_set.modified() {
-            self.screen.show_message(
-                terminal,
-                "Unsaved changes. Ctrl-Q again to quit, or Ctrl-S to save.",
-            );
-            terminal.flush();
-
-            // Wait for another key
-            if let Ok(key) = terminal.read_key() {
-                let action = keybind::resolve_key(key, &self.frame_set.command_introducer);
-                match action {
-                    KeyAction::Quit => {
-                        self.running = false;
-                    }
-                    KeyAction::Save => {
-                        self.handle_save(terminal);
-                        self.running = false;
-                    }
-                    _ => {
-                        self.screen
-                            .clear_message(self.frame_set.current_frame(), terminal);
-                    }
-                }
-            }
-        } else {
-            self.running = false;
-        }
-    }
-
-    /// Handle save.
-    fn handle_save(&mut self, terminal: &mut dyn Terminal) {
-        if let Some(path) = &self.file_path.clone() {
-            match crate::save::write_with_backup(&self.frame_set.to_string(), path, 1) {
-                Ok(line_count) => {
-                    self.screen.show_message(
-                        terminal,
-                        &format!(
-                            "{} saved ({} line{}).",
-                            path,
-                            line_count,
-                            if line_count == 1 { "" } else { "s" }
-                        ),
-                    );
-                }
-                Err(e) => {
-                    self.screen
-                        .show_message(terminal, &format!("Save failed: {e}"));
-                    terminal.beep();
-                }
-            }
-        } else {
-            self.screen
-                .show_message(terminal, "No file path specified.");
-            terminal.beep();
         }
     }
 
