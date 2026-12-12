@@ -88,7 +88,7 @@ mod tests {
         // The newline must be re-inserted to preserve the line boundary.
         let (editor, outcome) = exec("hello world\nnext para\n", "7J YD");
         assert_eq!(outcome, ExecOutcome::Success);
-        assert_eq!(editor.to_string(), "hello \nnext para\n");
+        assert_eq!(editor.to_string(), "hello\nnext para\n");
     }
 
     #[test]
@@ -166,7 +166,7 @@ mod tests {
         let (editor, outcome) = exec("hello world\n", "G/world/ =D");
         assert_eq!(outcome, ExecOutcome::Success);
         // G finds "world", dot=11, Equals=6. =D deletes from dot to Equals mark.
-        assert_eq!(editor.to_string(), "hello \n");
+        assert_eq!(editor.to_string(), "hello\n");
     }
 
     // --- Span command tests ---

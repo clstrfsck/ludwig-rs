@@ -22,6 +22,14 @@ pub trait WordCommands {
     /// deleted text to `removed`.
     fn cmd_word_delete(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult;
 
+    /// AW: As YA, except that `>AW` moves to just past the last word of the
+    /// current paragraph instead of to the start of the next paragraph.
+    fn cmd_new_word_advance(&mut self, lead_param: LeadParam) -> CmdResult;
+
+    /// DW: As YD, except that `>DW` deletes from the start of the current word
+    /// to the end of the current paragraph.
+    fn cmd_new_word_delete(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult;
+
     /// YS: Squeeze multiple consecutive spaces into single spaces within lines.
     fn cmd_line_squeeze(&mut self, lead_param: LeadParam) -> CmdResult;
 
@@ -100,6 +108,20 @@ impl WordCommands for Frame {
         self.set_mark(MarkId::Modified);
 
         CmdResult::Success
+    }
+
+    fn cmd_new_word_advance(&mut self, lead_param: LeadParam) -> CmdResult {
+        match lead_param {
+            LeadParam::Pindef => self.word_advance_paragraph_end(),
+            _ => self.cmd_word_advance(lead_param),
+        }
+    }
+
+    fn cmd_new_word_delete(&mut self, lead_param: LeadParam, removed: &mut String) -> CmdResult {
+        match lead_param {
+            LeadParam::Pindef => self.word_delete_to_paragraph_end(removed),
+            _ => self.cmd_word_delete(lead_param, removed),
+        }
     }
 
     fn cmd_line_squeeze(&mut self, lead_param: LeadParam) -> CmdResult {
@@ -338,6 +360,91 @@ impl Frame {
                 Some(Position::new(line, pos))
             }
         }
+    }
+
+    /// Ludwig lets dot sit up to two columns past the end of a line and still
+    /// be inside the paragraph; further right only counts if the paragraph
+    /// continues on the next line.
+    fn is_beyond_paragraph_end(&self, pos: Position) -> bool {
+        let next_line_continues = pos.line + 1 < self.line_count()
+            && self.line_length_excluding_newline(pos.line + 1) > 0;
+        pos.column > self.line_length_excluding_newline(pos.line) + 1 && !next_line_continues
+    }
+
+    fn is_before_first_word_of_paragraph(&self, pos: Position) -> bool {
+        let len = self.line_length_excluding_newline(pos.line);
+        let last = pos.column.min(len.saturating_sub(1));
+        let chars = self.rope.line(pos.line);
+        let in_leading_space = (0..=last).all(|c| chars.char(c).is_whitespace());
+        in_leading_space && (pos.line == 0 || self.line_length_excluding_newline(pos.line - 1) == 0)
+    }
+
+    /// End-of-paragraph position used by `>AW` and `>DW`: one column past the
+    /// last character of the last line of the paragraph containing `line`
+    /// (Ludwig's `used + 2` sentinel). Paragraphs are separated by empty lines.
+    /// Returns `None` if `line` is itself empty.
+    fn paragraph_end_from(&self, line: usize) -> Option<Position> {
+        if line >= self.line_count() || self.line_length_excluding_newline(line) == 0 {
+            return None;
+        }
+        let mut last = line;
+        while last + 1 < self.line_count() && self.line_length_excluding_newline(last + 1) > 0 {
+            last += 1;
+        }
+        Some(Position::new(
+            last,
+            self.line_length_excluding_newline(last) + 1,
+        ))
+    }
+
+    /// `>AW`: move to just past the last word of the current paragraph.
+    fn word_advance_paragraph_end(&mut self) -> CmdResult {
+        let dot = self.dot();
+        if self.is_beyond_paragraph_end(dot) {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        }
+        let Some(end) = self.paragraph_end_from(dot.line) else {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        };
+        self.set_mark_at(MarkId::Equals, dot);
+        self.set_dot(end);
+        CmdResult::Success
+    }
+
+    /// `>DW`: delete from the start of the current word to the end of the
+    /// current paragraph. As with YD, a deletion that spans lines keeps one
+    /// line break; no indent is inserted, so no trailing spaces are left.
+    fn word_delete_to_paragraph_end(&mut self, removed: &mut String) -> CmdResult {
+        let original_dot = self.dot();
+        if self.line_length_excluding_newline(original_dot.line) == 0
+            || self.is_beyond_paragraph_end(original_dot)
+            || self.is_before_first_word_of_paragraph(original_dot)
+        {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        }
+        let Some((line, col)) =
+            self.find_current_word_start(original_dot.line, original_dot.column)
+        else {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        };
+        let word_start = Position::new(line, col);
+        let Some(end) = self.paragraph_end_from(line) else {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        };
+        // `end` is in virtual space; the text itself stops one column earlier.
+        let del_end = Position::new(end.line, self.line_length_excluding_newline(end.line));
+        let Some(text) = self.remove(word_start, del_end) else {
+            return CmdResult::Failure(CmdFailure::OutOfRange);
+        };
+        removed.push_str(&text);
+        self.set_dot(word_start);
+        if word_start.line != del_end.line {
+            self.insert("\n");
+            self.set_dot(Position::new(word_start.line + 1, end.column));
+        }
+        self.set_mark_at(MarkId::Equals, original_dot);
+        self.set_mark(MarkId::Modified);
+        CmdResult::Success
     }
 
     /// Move forward to the start of the next paragraph.

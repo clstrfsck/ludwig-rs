@@ -7,7 +7,7 @@ use ludwig::frame_set::FrameSet;
 use ludwig::save::write_with_backup;
 use ludwig::screen::Screen;
 use ludwig::terminal::{CrosstermTerminal, Terminal};
-use ludwig::{CommandSet, ExecOutcome, compile_for};
+use ludwig::{CommandSet, ExecOutcome, compile_for, read_text_lines};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None, disable_help_flag = true)]
@@ -86,10 +86,7 @@ fn main() {
 fn run_interactive(maybe_path: Option<String>, command_set: CommandSet) {
     let file_contents = if let Some(path) = maybe_path.as_ref() {
         if std::path::Path::new(path).exists() {
-            fs::read_to_string(path).unwrap_or_else(|err| {
-                eprintln!("Failed to read {path}: {err}");
-                std::process::exit(1);
-            })
+            load_file(path)
         } else {
             String::new()
         }
@@ -112,6 +109,21 @@ fn run_interactive(maybe_path: Option<String>, command_set: CommandSet) {
     }
 }
 
+/// Read a file into editor text, applying the input line rules.
+fn load_file(path: &str) -> String {
+    let bytes = fs::read(path).unwrap_or_else(|err| {
+        eprintln!("Failed to read {path}: {err}");
+        std::process::exit(1);
+    });
+    read_text_lines(&bytes)
+        .into_iter()
+        .fold(String::new(), |mut text, line| {
+            text.push_str(&line);
+            text.push('\n');
+            text
+        })
+}
+
 fn run_batch(maybe_path: Option<&String>, command_set: CommandSet) {
     let mut output = Vec::<String>::new();
 
@@ -119,10 +131,7 @@ fn run_batch(maybe_path: Option<&String>, command_set: CommandSet) {
     let file_contents = if let Some(path) = maybe_path
         && std::path::Path::new(path).exists()
     {
-        let file_contents = fs::read_to_string(path).unwrap_or_else(|err| {
-            eprintln!("Failed to read {path}: {err}");
-            std::process::exit(1);
-        });
+        let file_contents = load_file(path);
         output.push(format!(
             "{path} closed ({} line{} read).",
             file_contents.lines().count(),
@@ -169,7 +178,7 @@ fn run_batch(maybe_path: Option<&String>, command_set: CommandSet) {
     for line in output {
         println!("{line}");
     }
-    if !failed
+    if !matches!(outcome, ExecOutcome::Abort)
         && frame_set.modified()
         && let Some(path) = maybe_path.as_ref()
     {

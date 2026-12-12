@@ -309,10 +309,11 @@ impl Frame {
         if !appended.ends_with(['\n', '\r']) {
             appended.push('\n');
         }
+        let first = self.char_position(start);
+        let end = end_of_text(first, text);
         self.splice(start, 0, &appended, EditKind::Text);
-        let end = start + text.chars().count();
-        self.set_mark_at(MarkId::Equals, self.char_position(start));
-        self.set_dot(self.char_position(end));
+        self.set_mark_at(MarkId::Equals, first);
+        self.set_dot(end);
         self.set_mark(MarkId::Modified);
     }
 
@@ -321,10 +322,11 @@ impl Frame {
     /// dot and `%` at the start of the line dot was on.
     pub fn inject_lines(&mut self, text: &str) {
         let start = self.to_char_index(&Position::new(self.dot().line, 0));
+        let first = self.char_position(start);
+        let end = end_of_text(first, text);
         self.splice(start, 0, text, EditKind::Text);
-        let end = start + text.chars().count();
-        self.set_mark_at(MarkId::Equals, self.char_position(start));
-        self.set_dot(self.char_position(end));
+        self.set_mark_at(MarkId::Equals, first);
+        self.set_dot(end);
         self.set_mark(MarkId::Modified);
     }
 
@@ -440,6 +442,9 @@ impl Frame {
 
     /// Replace `old_len` chars at rope index `start` with `text`, moving marks
     /// as `kind` directs.
+    ///
+    /// After a text or overwrite edit, the lines it touched lose their
+    /// trailing spaces, as no line in Ludwig ends in a space.
     fn splice(&mut self, start: usize, old_len: usize, text: &str, kind: EditKind) {
         self.rope.remove(start..start + old_len);
         self.rope.insert(start, text);
@@ -451,6 +456,41 @@ impl Frame {
                 new_len,
             },
             kind,
+        );
+        if kind != EditKind::Padding {
+            let first = self.rope.char_to_line(start);
+            let last = self.rope.char_to_line(start + new_len);
+            for line in (first..=last).rev() {
+                self.trim_line_end(line);
+            }
+        }
+    }
+
+    /// Turn the spaces at the end of `line` into virtual space. Marks keep
+    /// their screen columns.
+    fn trim_line_end(&mut self, line: usize) {
+        let len = self.line_length_excluding_newline(line);
+        if len == 0 {
+            return;
+        }
+        let line_start = self.rope.line_to_char(line);
+        let line_end = line_start + len;
+        let mut spaces = 0;
+        while spaces < len && self.rope.char(line_end - 1 - spaces) == ' ' {
+            spaces += 1;
+        }
+        if spaces == 0 {
+            return;
+        }
+        let start = line_start + len - spaces;
+        self.rope.remove(start..start + spaces);
+        self.marks.apply(
+            &Edit {
+                start,
+                old_len: spaces,
+                new_len: 0,
+            },
+            EditKind::Padding,
         );
     }
 
@@ -538,6 +578,19 @@ impl Frame {
 }
 
 /// Get the length of a line excluding any trailing newline character.
+/// Where `text` ends if inserted at `start`, counting line breaks as the rope
+/// does.
+fn end_of_text(start: Position, text: &str) -> Position {
+    let rope = Rope::from_str(text);
+    let last = rope.len_lines() - 1;
+    let tail = rope.line(last).len_chars();
+    if last == 0 {
+        Position::new(start.line, start.column + tail)
+    } else {
+        Position::new(start.line + last, tail)
+    }
+}
+
 pub(crate) fn line_length_excluding_newline(rope: &Rope, line: usize) -> usize {
     if line >= rope.len_lines() {
         return 0;

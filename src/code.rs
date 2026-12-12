@@ -150,6 +150,8 @@ pub enum CmdOp {
     LineRight,
     WordAdvance,
     WordDelete,
+    NewWordAdvance,
+    NewWordDelete,
     AdvanceParagraph,
     DeleteParagraph,
 

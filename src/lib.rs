@@ -27,3 +27,4 @@ mod viewport;
 
 pub use code::ExecOutcome;
 pub use compiler::{CommandSet, compile, compile_for};
+pub use file_io::read_text_lines;

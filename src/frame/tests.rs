@@ -5,6 +5,7 @@ use crate::trail_param::TrailParam;
 use edit::CaseMode;
 use params::MAX_COL;
 use search::SearchCommands;
+use word::WordCommands;
 
 const TEST_FRAME_NAME: &str = "TEST";
 
@@ -713,8 +714,8 @@ fn insert_char_in_virtual_space() {
     f.set_dot(Position::new(0, 8));
     let result = f.cmd_insert_char(LeadParam::Pint(3));
     assert!(result.is_success());
-    // Virtual space materialized, then 3 spaces inserted
-    assert_eq!(f.to_string(), "hello      \n");
+    // Inserted spaces at the end of a line are trailing, so they are trimmed.
+    assert_eq!(f.to_string(), "hello\n");
     assert_eq!(f.dot(), Position::new(0, 8));
 }
 
@@ -2316,4 +2317,74 @@ fn sw_on_empty_frame_fails() {
         assert!(!f.cmd_swap_line(lead).is_success(), "{lead:?}");
         assert_eq!(f.to_string(), "");
     }
+}
+
+// --- >AW / >DW failures -------------------------------------------------------
+
+/// Run `>AW` at `dot`; it must fail and leave text and dot alone.
+fn assert_eop_advance_fails(text: &str, dot: Position) {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, text);
+    f.set_dot(dot);
+    let result = f.cmd_new_word_advance(LeadParam::Pindef);
+    assert!(!result.is_success(), "{text:?} at {dot:?}");
+    assert_eq!(f.to_string(), text);
+    assert_eq!(f.dot(), dot);
+}
+
+/// Run `>DW` at `dot`; it must fail, delete nothing and leave dot alone.
+fn assert_eop_delete_fails(text: &str, dot: Position) {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, text);
+    f.set_dot(dot);
+    let mut removed = String::new();
+    let result = f.cmd_new_word_delete(LeadParam::Pindef, &mut removed);
+    assert!(!result.is_success(), "{text:?} at {dot:?}");
+    assert_eq!(f.to_string(), text);
+    assert_eq!(f.dot(), dot);
+    assert!(removed.is_empty());
+}
+
+#[test]
+fn eop_word_advance_fails_on_empty_line() {
+    assert_eop_advance_fails("abc\n\ndef\n", Position::new(1, 0));
+}
+
+#[test]
+fn eop_word_advance_fails_beyond_paragraph_end() {
+    assert_eop_advance_fails("abc\n\ndef\n", Position::new(0, 5));
+}
+
+#[test]
+fn eop_word_advance_at_paragraph_end_stays() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "abc\n\ndef\n");
+    f.set_dot(Position::new(0, 4));
+    assert!(f.cmd_new_word_advance(LeadParam::Pindef).is_success());
+    assert_eq!(f.dot(), Position::new(0, 4));
+}
+
+#[test]
+fn eop_word_delete_fails_on_empty_line() {
+    assert_eop_delete_fails("abc\n\ndef\n", Position::new(1, 0));
+}
+
+#[test]
+fn eop_word_delete_fails_beyond_paragraph_end() {
+    assert_eop_delete_fails("abc\n\ndef\n", Position::new(0, 5));
+}
+
+#[test]
+fn eop_word_delete_fails_before_first_word() {
+    assert_eop_delete_fails("  abc def\n", Position::new(0, 1));
+}
+
+#[test]
+fn eop_word_delete_leaves_no_trailing_space() {
+    let mut f = Frame::from_str(TEST_FRAME_NAME, "abc def\nghi\n\njkl\n");
+    f.set_dot(Position::new(0, 4));
+    let mut removed = String::new();
+    assert!(
+        f.cmd_new_word_delete(LeadParam::Pindef, &mut removed)
+            .is_success()
+    );
+    assert_eq!(f.to_string(), "abc\n\n\njkl\n");
+    assert_eq!(removed, "def\nghi");
 }

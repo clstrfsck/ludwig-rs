@@ -146,7 +146,7 @@ static NEW_NAMES: Map<&'static str, CmdOp> = phf_map! {
     "ap" => CmdOp::AdvanceParagraph,
     "as" => CmdOp::Noop,
     "at" => CmdOp::Next,
-    "aw" => CmdOp::WordAdvance,
+    "aw" => CmdOp::NewWordAdvance,
     "bb" => CmdOp::Noop,
     "bc" => CmdOp::Noop,
     "bd" => CmdOp::Noop,
@@ -160,7 +160,7 @@ static NEW_NAMES: Map<&'static str, CmdOp> = phf_map! {
     "dl" => CmdOp::DeleteLine,
     "dp" => CmdOp::DeleteParagraph,
     "ds" => CmdOp::Noop,
-    "dw" => CmdOp::WordDelete,
+    "dw" => CmdOp::NewWordDelete,
     "ed" => CmdOp::FrameEdit,
     "ek" => CmdOp::FrameKill,
     "eof" => CmdOp::EqualEof,
@@ -298,7 +298,9 @@ fn attributes(op: CmdOp) -> Option<(u8, u8)> {
         | CmdOp::DittoDown
         | CmdOp::DittoUp
         | CmdOp::WordAdvance
-        | CmdOp::WordDelete => (any_but_marker, 0),
+        | CmdOp::WordDelete
+        | CmdOp::NewWordAdvance
+        | CmdOp::NewWordDelete => (any_but_marker, 0),
         CmdOp::Replace => (any_but_marker, 2),
 
         CmdOp::InsertChar | CmdOp::InsertLine | CmdOp::Mark => (counted, 0),

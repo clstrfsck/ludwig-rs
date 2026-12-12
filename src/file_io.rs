@@ -5,6 +5,60 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+const TAB_WIDTH: usize = 8;
+
+/// Read one line, or `None` at end of file.
+///
+/// `\n`, `\r`, `\v` and `\f` each end a line, so a CRLF pair gives an empty
+/// line. Tabs expand to spaces, other control characters are dropped and
+/// trailing spaces are removed, as in the Pascal original.
+fn read_ludwig_line<R: BufRead + ?Sized>(reader: &mut R) -> Option<String> {
+    let mut raw = Vec::new();
+    let mut terminated = false;
+    loop {
+        let buf = match reader.fill_buf() {
+            Ok(buf) if !buf.is_empty() => buf,
+            _ => break,
+        };
+        if let Some(i) = buf
+            .iter()
+            .position(|b| matches!(b, b'\n' | b'\r' | 0x0b | 0x0c))
+        {
+            raw.extend_from_slice(&buf[..i]);
+            reader.consume(i + 1);
+            terminated = true;
+            break;
+        }
+        let n = buf.len();
+        raw.extend_from_slice(buf);
+        reader.consume(n);
+    }
+
+    let mut line = String::with_capacity(raw.len());
+    let mut col = 0usize;
+    for c in String::from_utf8_lossy(&raw).chars() {
+        if c == '\t' {
+            let n = TAB_WIDTH - col % TAB_WIDTH;
+            line.extend(std::iter::repeat_n(' ', n));
+            col += n;
+        } else if !c.is_control() {
+            line.push(c);
+            col += 1;
+        }
+    }
+    if !terminated && line.is_empty() {
+        return None;
+    }
+    line.truncate(line.trim_end_matches(' ').len());
+    Some(line)
+}
+
+/// Split file contents into lines using the same rules as [`read_lines`].
+#[must_use]
+pub fn read_text_lines(mut bytes: &[u8]) -> Vec<String> {
+    std::iter::from_fn(|| read_ludwig_line(&mut bytes)).collect()
+}
+
 /// State of one open file (input or output).
 pub struct FileHandle {
     /// The target path (real file, not temp).
@@ -92,23 +146,13 @@ pub(crate) fn open_output(
 pub(crate) fn read_all(handle: &mut FileHandle) -> String {
     let mut result = String::new();
     if let Some(ref mut reader) = handle.reader {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => {
-                    handle.at_eof = true;
-                    break;
-                }
-                Ok(_) => {
-                    handle.lines_read += 1;
-                    result.push_str(&line);
-                }
-            }
+        while let Some(line) = read_ludwig_line(reader) {
+            handle.lines_read += 1;
+            result.push_str(&line);
+            result.push('\n');
         }
-    } else {
-        handle.at_eof = true;
     }
+    handle.at_eof = true;
     result
 }
 
@@ -140,27 +184,13 @@ pub(crate) fn read_lines(handle: &mut FileHandle, n: usize) -> Vec<String> {
     }
     let mut result = Vec::new();
     if let Some(ref mut reader) = handle.reader {
-        let mut raw = String::new();
-        let mut count = 0usize;
-        loop {
-            if count >= n {
+        while result.len() < n {
+            if let Some(line) = read_ludwig_line(reader) {
+                handle.lines_read += 1;
+                result.push(line);
+            } else {
+                handle.at_eof = true;
                 break;
-            }
-            raw.clear();
-            match reader.read_line(&mut raw) {
-                Ok(0) | Err(_) => {
-                    handle.at_eof = true;
-                    break;
-                }
-                Ok(_) => {
-                    handle.lines_read += 1;
-                    let content = raw
-                        .trim_end_matches('\n')
-                        .trim_end_matches('\r')
-                        .to_string();
-                    result.push(content);
-                    count += 1;
-                }
             }
         }
     } else {
@@ -294,4 +324,40 @@ pub(crate) fn rewind(handle: &mut FileHandle) -> io::Result<()> {
 /// Build the path for backup version `n` (e.g. `path~1`, `path~2`).
 fn backup_path(path: &Path, n: usize) -> PathBuf {
     PathBuf::from(format!("{}~{}", path.to_string_lossy(), n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_text_lines;
+
+    #[test]
+    fn tabs_expand_to_eight_column_stops() {
+        assert_eq!(read_text_lines(b"a\tb\n\tc\n"), ["a       b", "        c"]);
+    }
+
+    #[test]
+    fn trailing_spaces_and_tabs_are_removed() {
+        assert_eq!(read_text_lines(b"ab  \na\t\n \t \n"), ["ab", "a", ""]);
+    }
+
+    #[test]
+    fn cr_vt_and_ff_end_lines() {
+        assert_eq!(
+            read_text_lines(b"a\rb\x0bc\x0cd\r\ne\n"),
+            ["a", "b", "c", "d", "", "e"]
+        );
+    }
+
+    #[test]
+    fn other_control_characters_are_dropped() {
+        assert_eq!(read_text_lines(b"a\x01b\x7fc\n"), ["abc"]);
+    }
+
+    #[test]
+    fn final_line_without_newline() {
+        assert_eq!(read_text_lines(b"ab"), ["ab"]);
+        assert_eq!(read_text_lines(b"ab\n  "), ["ab", ""]);
+        assert_eq!(read_text_lines(b"ab\n\x01"), ["ab"]);
+        assert!(read_text_lines(b"").is_empty());
+    }
 }

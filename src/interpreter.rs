@@ -329,6 +329,8 @@ fn dispatch_cmd(
         | CmdOp::Get
         | CmdOp::WordAdvance
         | CmdOp::WordDelete
+        | CmdOp::NewWordAdvance
+        | CmdOp::NewWordDelete
         | CmdOp::LineSquash
         | CmdOp::LineFill
         | CmdOp::LineJustify
@@ -473,6 +475,10 @@ fn dispatch_frame_cmd(
         CmdOp::WordAdvance => ctx.current_frame_mut().cmd_word_advance(lead),
         CmdOp::WordDelete => {
             ctx.delete_to_oops(|frame, removed| frame.cmd_word_delete(lead, removed))
+        }
+        CmdOp::NewWordAdvance => ctx.current_frame_mut().cmd_new_word_advance(lead),
+        CmdOp::NewWordDelete => {
+            ctx.delete_to_oops(|frame, removed| frame.cmd_new_word_delete(lead, removed))
         }
         CmdOp::LineSquash => ctx.current_frame_mut().cmd_line_squeeze(lead),
         CmdOp::LineFill => ctx.current_frame_mut().cmd_line_fill(lead),
