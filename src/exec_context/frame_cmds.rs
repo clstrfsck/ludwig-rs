@@ -5,6 +5,7 @@ use crate::file_io;
 use crate::frame::params::{EpDirective, EpKeyboardMode, EpOptionFlag, EpTabOp, parse_ep};
 use crate::frame::{KeyboardMode, default_tab_stops};
 use crate::frame_set::SPECIAL_FRAME_NAMES;
+use crate::keybind;
 use crate::lead_param::LeadParam;
 use crate::position::Position;
 use crate::trail_param::TrailParam;
@@ -262,12 +263,14 @@ impl ExecutionContext<'_> {
                 self.apply_ep_tabs(op, dot_col, set_initial)?;
             }
 
+            EpDirective::CmdIntroducer { key_name } => {
+                self.frame_set.command_introducer =
+                    keybind::parse_command_introducer(&key_name).ok_or(())?;
+            }
+
             EpDirective::ScreenHeight { .. }
             | EpDirective::ScreenWidth { .. }
-            | EpDirective::SpaceLimit { .. }
-            | EpDirective::CmdIntroducer => {
-                // Stored / no-op in this implementation.
-            }
+            | EpDirective::SpaceLimit { .. } => {}
         }
         Ok(())
     }

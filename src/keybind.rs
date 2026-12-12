@@ -25,11 +25,21 @@ pub enum KeyAction {
     Ignore,
 }
 
+/// The key name of the command introducer until `EP C=` changes it.
+pub const DEFAULT_COMMAND_INTRODUCER: &str = "\\";
+
 /// Resolve a `KeyEvent` to a `KeyAction`.
-pub fn resolve_key(key: KeyEvent) -> KeyAction {
+///
+/// `introducer` is the command introducer's key name, as produced by
+/// [`key_event_to_name`]. Escape always introduces a command as well.
+pub fn resolve_key(key: KeyEvent, introducer: &str) -> KeyAction {
     // F63 is our resize sentinel from CrosstermTerminal
     if key.code == KeyCode::F(63) && key.modifiers == KeyModifiers::NONE {
         return KeyAction::Resize;
+    }
+
+    if key.code == KeyCode::Esc || key_event_to_name(key).as_deref() == Some(introducer) {
+        return KeyAction::CommandIntroducer;
     }
 
     // Ctrl combinations
@@ -60,9 +70,6 @@ pub fn resolve_key(key: KeyEvent) -> KeyAction {
 
         // Insert key toggles insert/overtype
         KeyCode::Insert => KeyAction::ToggleMode,
-
-        // Escape enters command introducer
-        KeyCode::Esc | KeyCode::Char('\\') => KeyAction::CommandIntroducer,
 
         // Printable characters
         KeyCode::Char(ch) => KeyAction::InsertChar(ch),
@@ -120,6 +127,49 @@ pub fn key_event_to_name(key: KeyEvent) -> Option<String> {
     }
 }
 
+/// Keys with multi-character names, besides function and control keys.
+const NAMED_KEYS: &[&str] = &[
+    "UP-ARROW",
+    "DOWN-ARROW",
+    "LEFT-ARROW",
+    "RIGHT-ARROW",
+    "HOME",
+    "END",
+    "PAGE-UP",
+    "PAGE-DOWN",
+    "BACKSPACE",
+    "DELETE",
+    "INSERT",
+    "TAB",
+    "BACK-TAB",
+    "RETURN",
+    "ESCAPE",
+];
+
+fn canonical_key_name(name: &str) -> Option<String> {
+    let upper = name.to_ascii_uppercase();
+    let is_function_key = upper
+        .strip_prefix('F')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|n| (1..=12).contains(&n) && upper == format!("F{n}"));
+    let is_ctrl_key = upper
+        .strip_prefix("CTRL-")
+        .is_some_and(|c| c.len() == 1 && c.bytes().all(|b| b.is_ascii_uppercase()));
+    (NAMED_KEYS.contains(&upper.as_str()) || is_function_key || is_ctrl_key).then_some(upper)
+}
+
+/// Validate an `EP C=` command introducer, returning its key name.
+///
+/// A single character must be ASCII punctuation. Anything longer must name a
+/// key the way [`key_event_to_name`] does; case is ignored.
+pub fn parse_command_introducer(name: &str) -> Option<String> {
+    let mut chars = name.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) => ch.is_ascii_punctuation().then(|| ch.to_string()),
+        _ => canonical_key_name(name),
+    }
+}
+
 /// Resolve a `KeyEvent` to a [`PromptAction`] for use inside the command-input prompt.
 pub fn resolve_prompt_key(key: KeyEvent) -> PromptAction {
     match key.code {
@@ -145,48 +195,100 @@ mod tests {
         KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
     }
 
+    fn resolve(event: KeyEvent) -> KeyAction {
+        resolve_key(event, DEFAULT_COMMAND_INTRODUCER)
+    }
+
     #[test]
     fn test_arrow_keys() {
         assert_eq!(
-            resolve_key(key(KeyCode::Up)),
+            resolve(key(KeyCode::Up)),
             KeyAction::Command("ZU".to_string())
         );
         assert_eq!(
-            resolve_key(key(KeyCode::Down)),
+            resolve(key(KeyCode::Down)),
             KeyAction::Command("ZD".to_string())
         );
         assert_eq!(
-            resolve_key(key(KeyCode::Left)),
+            resolve(key(KeyCode::Left)),
             KeyAction::Command("ZL".to_string())
         );
         assert_eq!(
-            resolve_key(key(KeyCode::Right)),
+            resolve(key(KeyCode::Right)),
             KeyAction::Command("ZR".to_string())
         );
     }
 
     #[test]
     fn test_printable_char() {
-        assert_eq!(
-            resolve_key(key(KeyCode::Char('a'))),
-            KeyAction::InsertChar('a')
-        );
+        assert_eq!(resolve(key(KeyCode::Char('a'))), KeyAction::InsertChar('a'));
     }
 
     #[test]
     fn test_ctrl_q_quit() {
-        assert_eq!(resolve_key(ctrl_key('q')), KeyAction::Quit);
+        assert_eq!(resolve(ctrl_key('q')), KeyAction::Quit);
     }
 
     #[test]
     fn test_escape_command_introducer() {
-        assert_eq!(resolve_key(key(KeyCode::Esc)), KeyAction::CommandIntroducer);
+        assert_eq!(resolve(key(KeyCode::Esc)), KeyAction::CommandIntroducer);
+    }
+
+    #[test]
+    fn test_backslash_is_default_introducer() {
+        assert_eq!(
+            resolve(key(KeyCode::Char('\\'))),
+            KeyAction::CommandIntroducer
+        );
+    }
+
+    #[test]
+    fn test_changed_introducer_frees_backslash() {
+        assert_eq!(
+            resolve_key(key(KeyCode::Char('/')), "/"),
+            KeyAction::CommandIntroducer
+        );
+        assert_eq!(
+            resolve_key(key(KeyCode::Char('\\')), "/"),
+            KeyAction::InsertChar('\\')
+        );
+        assert_eq!(
+            resolve_key(key(KeyCode::Esc), "/"),
+            KeyAction::CommandIntroducer
+        );
+    }
+
+    #[test]
+    fn test_named_key_introducer() {
+        assert_eq!(
+            resolve_key(key(KeyCode::F(1)), "F1"),
+            KeyAction::CommandIntroducer
+        );
+        assert_eq!(
+            resolve_key(ctrl_key('x'), "CTRL-X"),
+            KeyAction::CommandIntroducer
+        );
+    }
+
+    #[test]
+    fn test_parse_command_introducer() {
+        assert_eq!(parse_command_introducer("!"), Some("!".to_string()));
+        assert_eq!(parse_command_introducer("A"), None);
+        assert_eq!(parse_command_introducer(""), None);
+        assert_eq!(parse_command_introducer("F1"), Some("F1".to_string()));
+        assert_eq!(
+            parse_command_introducer("ctrl-x"),
+            Some("CTRL-X".to_string())
+        );
+        assert_eq!(parse_command_introducer("F13"), None);
+        assert_eq!(parse_command_introducer("F01"), None);
+        assert_eq!(parse_command_introducer("NO-SUCH-KEY"), None);
     }
 
     #[test]
     fn test_backspace() {
         assert_eq!(
-            resolve_key(key(KeyCode::Backspace)),
+            resolve(key(KeyCode::Backspace)),
             KeyAction::Command("ZZ".to_string())
         );
     }
@@ -194,7 +296,7 @@ mod tests {
     #[test]
     fn test_enter() {
         assert_eq!(
-            resolve_key(key(KeyCode::Enter)),
+            resolve(key(KeyCode::Enter)),
             KeyAction::Command("ZC".to_string())
         );
     }

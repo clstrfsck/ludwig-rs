@@ -53,8 +53,6 @@ const ENQUIRY_NUM_LEN: usize = 20;
 const MAX_ENQUIRY_LEN: usize = 400;
 /// Reported by `?ludwig-version?`.
 const LUDWIG_VERSION: &str = "X5.0-006";
-/// Reported by `?ludwig-command_introducer?`.
-const COMMAND_INTRODUCER: &str = "\\";
 
 impl ExecutionContext<'_> {
     /// Analyse a command's trailing parameters.
@@ -179,7 +177,12 @@ impl ExecutionContext<'_> {
             "LUDWIG" => match upper.as_str() {
                 "VERSION" => Some(LUDWIG_VERSION.to_string()),
                 "OPSYS" => Some(std::env::consts::OS.to_string()),
-                "COMMAND_INTRODUCER" => Some(COMMAND_INTRODUCER.to_string()),
+                "COMMAND_INTRODUCER" => Some(
+                    self.frame_set
+                        .command_introducer_char()
+                        .map(String::from)
+                        .unwrap_or_default(),
+                ),
                 "INSERT_MODE" => Some(yes_no(self.frame_set.keyboard_mode == KeyboardMode::Insert)),
                 "OVERTYPE_MODE" => Some(yes_no(
                     self.frame_set.keyboard_mode == KeyboardMode::Overtype,

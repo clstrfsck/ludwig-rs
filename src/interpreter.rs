@@ -659,9 +659,12 @@ fn dispatch_special_cmd(
         CmdOp::Verify => unreachable!("V is handled by execute_verify"),
         // ? — InsertInvisible: not meaningful in batch mode.
         CmdOp::InsertInvisible => CmdResult::Failure(CmdFailure::NotImplemented),
-        // UC — insert the command introducer character (\) as literal text.
+        // UC — insert the command introducer as literal text.
         CmdOp::UserCommandIntroducer => {
-            let tpar = TrailParam::from_str("\\");
+            let Some(introducer) = ctx.frame_set.command_introducer_char() else {
+                return CmdResult::Failure(CmdFailure::NonprintableIntroducer);
+            };
+            let tpar = TrailParam::from_str(&introducer.to_string());
             ctx.current_frame_mut()
                 .cmd_insert_text(LeadParam::None, &tpar)
         }

@@ -529,3 +529,71 @@ impl Frame {
         self.splice(start_idx, count, &new_str, EditKind::Overwrite);
     }
 }
+
+impl Frame {
+    /// Wraps the dot's line when auto-wrap is on and the dot sits just past the
+    /// right margin, in preparation for typing `next`.
+    ///
+    /// The line is split after the last space that lies right of the left
+    /// margin, or at the right margin when no such space exists. A typed space
+    /// splits at the right margin. Spaces left at the end of the first part are
+    /// removed, and any text after the split moves to a new line starting at the
+    /// indent column, with the dot keeping its place in that text.
+    ///
+    /// Returns `true` when `next` is a space, which the wrap consumes.
+    pub fn wrap_at_right_margin(&mut self, next: char) -> bool {
+        let dot = self.dot();
+        let left = self.left_margin;
+        let right = self.right_margin;
+        if !self.options.auto_wrap || dot.column != right {
+            return false;
+        }
+        let line_len = self.line_length_excluding_newline(dot.line);
+        let mut line: Vec<char> = match self.line_content(dot.line) {
+            Some(slice) => slice.chars().take(line_len).collect(),
+            None => return false,
+        };
+        // Typed trailing spaces stay virtual, so the text can end short of the dot.
+        line.resize(line_len.max(right), ' ');
+
+        let consumed = next == ' ';
+        let mut split = right;
+        if !consumed {
+            while split > left && line[split - 1] != ' ' {
+                split -= 1;
+            }
+            if split <= left {
+                split = right;
+            }
+        }
+        let mut trim = split;
+        while trim > 0 && line[trim - 1] == ' ' {
+            trim -= 1;
+        }
+
+        let indent = if self.options.auto_indent {
+            line.iter()
+                .position(|ch| !ch.is_whitespace())
+                .unwrap_or(left)
+        } else {
+            left
+        };
+
+        let moves_text = line_len > split;
+        let delete_end = split.min(line_len);
+        if trim < delete_end {
+            self.delete(
+                Position::new(dot.line, trim),
+                Position::new(dot.line, delete_end),
+            );
+        }
+        self.insert_at(Position::new(dot.line, trim), "\n");
+        let new_line = dot.line + 1;
+        if moves_text && indent > 0 {
+            self.insert_at(Position::new(new_line, 0), &" ".repeat(indent));
+        }
+        self.set_dot(Position::new(new_line, indent + dot.column - split));
+        self.set_mark(MarkId::Modified);
+        consumed
+    }
+}

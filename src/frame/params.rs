@@ -39,8 +39,8 @@ pub(crate) enum EpDirective {
     ScreenWidth { n: usize, set_initial: bool },
     /// `S=n` — space limit (no-op in our implementation)
     SpaceLimit { n: usize, set_initial: bool },
-    /// `C=...` — command introducer (interactive only, no-op in batch)
-    CmdIntroducer,
+    /// `C=...` — command introducer, as an upper-cased key name or single character
+    CmdIntroducer { key_name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,11 +212,11 @@ pub(crate) fn parse_ep(
                 EpDirective::SpaceLimit { n, set_initial }
             }
             'C' => {
-                // Consume until ',' or end (interactive-only, no-op in batch).
+                let mut key_name = String::new();
                 while p.peek() != ',' && p.peek() != '\0' {
-                    p.next();
+                    key_name.push(p.next());
                 }
-                EpDirective::CmdIntroducer
+                EpDirective::CmdIntroducer { key_name }
             }
             _ => return Err(()),
         };
@@ -429,6 +429,22 @@ mod tests {
 
     fn parse(s: &str) -> Result<Vec<EpDirective>, ()> {
         parse_ep(s, 0, 79, 0, 0)
+    }
+
+    #[test]
+    fn test_cmd_introducer_keeps_key_name() {
+        assert_eq!(
+            parse("C=/,K=I").unwrap(),
+            vec![
+                EpDirective::CmdIntroducer {
+                    key_name: "/".to_string()
+                },
+                EpDirective::KeyboardMode {
+                    mode: EpKeyboardMode::Insert,
+                    set_initial: false
+                },
+            ]
+        );
     }
 
     #[test]

@@ -36,6 +36,8 @@ pub enum CmdFailure {
     CommandFailed,
     /// SD/ST/SJ/...: the named span does not exist.
     NoSuchSpan,
+    /// UC: the command introducer is a named key, so it cannot be typed as text.
+    NonprintableIntroducer,
 }
 
 impl CmdFailure {
@@ -45,6 +47,7 @@ impl CmdFailure {
         match self {
             CmdFailure::MarkNotDefined => Some("Mark Not Defined."),
             CmdFailure::NoSuchSpan => Some("No such span."),
+            CmdFailure::NonprintableIntroducer => Some("Command Introducer is not printable"),
             _ => None,
         }
     }

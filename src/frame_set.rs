@@ -9,6 +9,7 @@ use crate::exec_context::ExecutionContext;
 use crate::file_io::FileHandle;
 use crate::frame::{Frame, FrameOptions, FrameRegistry, KeyboardMode, default_tab_stops};
 use crate::interpreter;
+use crate::keybind::DEFAULT_COMMAND_INTRODUCER;
 use crate::marks::MarkId;
 use crate::screen::{BatchScreenBackend, ScreenBackend};
 use crate::span::{Span, SpanRegistry};
@@ -76,6 +77,9 @@ pub struct FrameSet {
     /// The file named on the command line, which the main frame is written
     /// back to on exit.
     pub main_output_path: Option<std::path::PathBuf>,
+    /// Key name that starts a command in interactive mode (EP `C=`): a
+    /// single punctuation character or a named key such as `"F1"`.
+    pub command_introducer: String,
 }
 
 impl FrameSet {
@@ -117,6 +121,17 @@ impl FrameSet {
             user_key_bindings: HashMap::new(),
             command_set: CommandSet::default(),
             main_output_path: None,
+            command_introducer: DEFAULT_COMMAND_INTRODUCER.to_string(),
+        }
+    }
+
+    /// The command introducer as a character, or `None` when it is a named key.
+    #[must_use]
+    pub fn command_introducer_char(&self) -> Option<char> {
+        let mut chars = self.command_introducer.chars();
+        match (chars.next(), chars.next()) {
+            (Some(ch), None) => Some(ch),
+            _ => None,
         }
     }
 

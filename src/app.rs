@@ -47,6 +47,9 @@ pub struct App {
     pub screen: Screen,
     pub file_path: Option<String>,
     pub running: bool,
+    // Wrapping waits for the next typed character, because a typed space is
+    // consumed by the wrap rather than inserted.
+    wrap_pending: bool,
 }
 
 impl App {
@@ -57,6 +60,7 @@ impl App {
             screen,
             file_path,
             running: true,
+            wrap_pending: false,
         }
     }
 
@@ -80,10 +84,11 @@ impl App {
 
             // Check user-defined key bindings (UK command) first.
             if self.dispatch_user_key(key, terminal) {
+                self.wrap_pending = false;
                 continue;
             }
 
-            let action = keybind::resolve_key(key);
+            let action = keybind::resolve_key(key, &self.frame_set.command_introducer);
             self.handle_action(action, terminal);
         }
 
@@ -97,9 +102,10 @@ impl App {
         self.screen
             .clear_message(self.frame_set.current_frame(), terminal);
 
+        let wrap_pending = std::mem::take(&mut self.wrap_pending);
         match action {
             KeyAction::InsertChar(ch) => {
-                self.handle_insert_char(ch);
+                self.handle_insert_char(ch, wrap_pending);
             }
             KeyAction::Command(cmd_str) => {
                 self.execute_command_string(&cmd_str, terminal);
@@ -132,21 +138,22 @@ impl App {
     }
 
     /// Handle inserting a character in insert or overtype mode.
-    fn handle_insert_char(&mut self, ch: char) {
+    fn handle_insert_char(&mut self, ch: char, wrap_pending: bool) {
         let keyboard_mode = self.frame_set.keyboard_mode;
-        let frame = self.frame_set.current_frame_mut();
-        let tpar = TrailParam::from_str(&ch.to_string());
-        match keyboard_mode {
-            KeyboardMode::Insert => {
-                frame.cmd_insert_text(LeadParam::None, &tpar);
-            }
-            KeyboardMode::Overtype => {
-                frame.cmd_overtype_text(LeadParam::None, &tpar);
-            }
-            KeyboardMode::Command => {
-                // In command mode, chars are not inserted
-            }
+        if matches!(keyboard_mode, KeyboardMode::Command) {
+            return;
         }
+        let frame = self.frame_set.current_frame_mut();
+        if wrap_pending && frame.wrap_at_right_margin(ch) {
+            return;
+        }
+        let tpar = TrailParam::from_str(&ch.to_string());
+        if matches!(keyboard_mode, KeyboardMode::Insert) {
+            frame.cmd_insert_text(LeadParam::None, &tpar);
+        } else {
+            frame.cmd_overtype_text(LeadParam::None, &tpar);
+        }
+        self.wrap_pending = frame.options.auto_wrap && frame.dot().column == frame.right_margin;
     }
 
     /// Compile and execute a Ludwig command string through the interpreter.
@@ -195,7 +202,7 @@ impl App {
 
             // Wait for another key
             if let Ok(key) = terminal.read_key() {
-                let action = keybind::resolve_key(key);
+                let action = keybind::resolve_key(key, &self.frame_set.command_introducer);
                 match action {
                     KeyAction::Quit => {
                         self.running = false;

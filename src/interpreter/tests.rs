@@ -787,6 +787,27 @@ fn test_uc_inserts_backslash() {
 }
 
 #[test]
+fn test_uc_inserts_changed_introducer() {
+    let (frame_set, outcome) = exec("hello\n", "EP/C=!/ UC");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(frame_set.to_string(), "!hello\n");
+}
+
+#[test]
+fn test_uc_fails_for_named_key_introducer() {
+    let (frame_set, outcome) = exec("hello\n", "EP/C=F1/ UC");
+    assert_eq!(outcome, ExecOutcome::Failure);
+    assert_eq!(frame_set.to_string(), "hello\n");
+}
+
+#[test]
+fn test_ep_rejects_letter_introducer() {
+    let (frame_set, outcome) = exec("hello\n", "EP/C=a/ UC");
+    assert_eq!(outcome, ExecOutcome::Failure);
+    assert_eq!(frame_set.to_string(), "hello\n");
+}
+
+#[test]
 fn test_execute_string_runs_commands() {
     // ^ compiles and runs its tpar text.
     let (frame_set, outcome) = exec("hello\n", "^/5J I|!|/");
