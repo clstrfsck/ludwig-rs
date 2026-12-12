@@ -31,14 +31,14 @@ pub const DEFAULT_COMMAND_INTRODUCER: &str = "\\";
 /// Resolve a `KeyEvent` to a `KeyAction`.
 ///
 /// `introducer` is the command introducer's key name, as produced by
-/// [`key_event_to_name`]. Escape always introduces a command as well.
+/// [`key_event_to_name`]. It is the only key that introduces a command.
 pub fn resolve_key(key: KeyEvent, introducer: &str) -> KeyAction {
     // F63 is our resize sentinel from CrosstermTerminal
     if key.code == KeyCode::F(63) && key.modifiers == KeyModifiers::NONE {
         return KeyAction::Resize;
     }
 
-    if key.code == KeyCode::Esc || key_event_to_name(key).as_deref() == Some(introducer) {
+    if key_event_to_name(key).as_deref() == Some(introducer) {
         return KeyAction::CommandIntroducer;
     }
 
@@ -230,8 +230,20 @@ mod tests {
     }
 
     #[test]
-    fn test_escape_command_introducer() {
-        assert_eq!(resolve(key(KeyCode::Esc)), KeyAction::CommandIntroducer);
+    fn test_escape_is_not_default_introducer() {
+        assert_eq!(resolve(key(KeyCode::Esc)), KeyAction::Ignore);
+    }
+
+    #[test]
+    fn test_escape_introducer() {
+        assert_eq!(
+            resolve_key(key(KeyCode::Esc), "ESCAPE"),
+            KeyAction::CommandIntroducer
+        );
+        assert_eq!(
+            resolve_key(key(KeyCode::Char('\\')), "ESCAPE"),
+            KeyAction::InsertChar('\\')
+        );
     }
 
     #[test]
@@ -252,10 +264,7 @@ mod tests {
             resolve_key(key(KeyCode::Char('\\')), "/"),
             KeyAction::InsertChar('\\')
         );
-        assert_eq!(
-            resolve_key(key(KeyCode::Esc), "/"),
-            KeyAction::CommandIntroducer
-        );
+        assert_eq!(resolve_key(key(KeyCode::Esc), "/"), KeyAction::Ignore);
     }
 
     #[test]

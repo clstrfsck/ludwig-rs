@@ -787,6 +787,20 @@ fn test_uc_inserts_backslash() {
 }
 
 #[test]
+fn test_uc_overtypes_in_overtype_mode() {
+    let (frame_set, outcome) = exec("hello\n", "EP/K=O/ UC");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(frame_set.to_string(), "\\ello\n");
+}
+
+#[test]
+fn test_uc_inserts_in_command_mode() {
+    let (frame_set, outcome) = exec("hello\n", "EP/K=O/ EP/K=C/ UC");
+    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(frame_set.to_string(), "\\hello\n");
+}
+
+#[test]
 fn test_uc_inserts_changed_introducer() {
     let (frame_set, outcome) = exec("hello\n", "EP/C=!/ UC");
     assert_eq!(outcome, ExecOutcome::Success);

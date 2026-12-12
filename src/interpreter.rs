@@ -659,14 +659,21 @@ fn dispatch_special_cmd(
         CmdOp::Verify => unreachable!("V is handled by execute_verify"),
         // ? — InsertInvisible: not meaningful in batch mode.
         CmdOp::InsertInvisible => CmdResult::Failure(CmdFailure::NotImplemented),
-        // UC — insert the command introducer as literal text.
+        // UC — type the command introducer into the text in the keyboard mode.
         CmdOp::UserCommandIntroducer => {
             let Some(introducer) = ctx.frame_set.command_introducer_char() else {
                 return CmdResult::Failure(CmdFailure::NonprintableIntroducer);
             };
             let tpar = TrailParam::from_str(&introducer.to_string());
-            ctx.current_frame_mut()
-                .cmd_insert_text(LeadParam::None, &tpar)
+            // Command mode types like the mode it was entered from, which is
+            // always insert mode here.
+            let overtype = ctx.frame_set.keyboard_mode == KeyboardMode::Overtype;
+            let frame = ctx.current_frame_mut();
+            if overtype {
+                frame.cmd_overtype_text(LeadParam::None, &tpar)
+            } else {
+                frame.cmd_insert_text(LeadParam::None, &tpar)
+            }
         }
         // Q — Quit: signal the application to exit after this execution.
         CmdOp::Quit => {
