@@ -10,7 +10,6 @@ mod tests;
 
 use itertools::Itertools;
 use std::iter::Peekable;
-use std::str::Chars;
 
 use anyhow::{Result, bail};
 
@@ -31,6 +30,18 @@ pub enum CommandSet {
     New,
 }
 
+/// Delimiter of a trailing parameter whose value the user is asked for when
+/// the command runs.
+const PROMPT_DELIM: char = '&';
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompileMode {
+    /// Everything comes from the source text, including trailing parameters.
+    Full,
+    /// One command typed at the keyboard; its trailing parameters are prompted for.
+    Immediate,
+}
+
 /// Compile a Ludwig command string using the old command set.
 ///
 /// # Errors
@@ -48,6 +59,7 @@ pub fn compile_for(input: &str, command_set: CommandSet) -> Result<CompiledCode>
     let mut compiler = Compiler {
         chars: input.chars().peekable(),
         command_set,
+        mode: CompileMode::Full,
     };
     let code = compiler.compile_sequence()?;
     compiler.skip_whitespace_and_comments();
@@ -57,12 +69,37 @@ pub fn compile_for(input: &str, command_set: CommandSet) -> Result<CompiledCode>
     Ok(code)
 }
 
-struct Compiler<'a> {
-    chars: Peekable<Chars<'a>>,
+/// Compile one command typed at the keyboard after the command introducer.
+///
+/// Keys are taken from `keys` only up to the end of the command, so `keys`
+/// may block waiting for the user. Trailing parameters are not read from
+/// `keys`: each becomes an empty `&`-delimited parameter, so the user is
+/// prompted for its value when the command runs. A compound command
+/// `n(...)` is read in full, including the trailing parameters of the
+/// commands inside it. Neither form takes an exit handler.
+///
+/// # Errors
+/// Returns an error if the keys do not form a valid command.
+pub fn compile_immediate(
+    keys: impl Iterator<Item = char>,
     command_set: CommandSet,
+) -> Result<CompiledCode> {
+    let mut compiler = Compiler {
+        chars: keys.peekable(),
+        command_set,
+        mode: CompileMode::Immediate,
+    };
+    let instruction = compiler.compile_command()?;
+    Ok(CompiledCode::new(vec![instruction]))
 }
 
-impl Compiler<'_> {
+struct Compiler<I: Iterator<Item = char>> {
+    chars: Peekable<I>,
+    command_set: CommandSet,
+    mode: CompileMode,
+}
+
+impl<I: Iterator<Item = char>> Compiler<I> {
     /// Parse a sequence of instructions until a terminator (EOF, `)`, `]`, `:`).
     fn compile_sequence(&mut self) -> Result<CompiledCode> {
         let mut instructions = Vec::new();
@@ -103,7 +140,10 @@ impl Compiler<'_> {
             _ => bail!("Syntax error: invalid leading parameter for compound command."),
         };
 
-        let body = self.compile_sequence()?;
+        let mode = std::mem::replace(&mut self.mode, CompileMode::Full);
+        let body = self.compile_sequence();
+        self.mode = mode;
+        let body = body?;
 
         // Expect ')'
         match self.chars.next() {
@@ -170,7 +210,12 @@ impl Compiler<'_> {
         // For multi-tpar commands (like R/search/replace/), all tpars share the
         // same delimiter: delim text1 delim text2 delim ...
         let mut tpars = Vec::new();
-        if cmd.tpar_count > 0 {
+        if self.mode == CompileMode::Immediate {
+            tpars.resize(
+                usize::from(cmd.tpar_count),
+                TrailParam::new(PROMPT_DELIM, String::new()),
+            );
+        } else if cmd.tpar_count > 0 {
             let first = self.parse_trailing_param()?;
             let delim = first.delim;
             tpars.push(first);
@@ -191,6 +236,11 @@ impl Compiler<'_> {
 
     /// Parse an optional exit handler: `[success_code : fail_code]`.
     fn parse_exit_handler(&mut self) -> Result<Option<ExitHandler>> {
+        // Looking for `[` would wait for a key that belongs to whatever the
+        // user does after this command.
+        if self.mode == CompileMode::Immediate {
+            return Ok(None);
+        }
         self.skip_whitespace_and_comments();
         if self.chars.peek() != Some(&'[') {
             return Ok(None);

@@ -4,10 +4,13 @@
 //! Using a context type (rather than a bare `&mut Frame`) lets span commands
 //! reach across frames and lets us track recursion depth.
 
+use std::collections::HashSet;
+
 use crate::cmd_result::CmdResult;
 use crate::frame::Frame;
 use crate::frame_set::{FrameSet, OOPS_FRAME_NAME};
 use crate::screen::ScreenBackend;
+use crate::terminal::Terminal;
 
 mod file_cmds;
 mod frame_cmds;
@@ -24,6 +27,11 @@ pub(crate) struct ExecutionContext<'a> {
     pub(crate) recursion_depth: u32,
     /// Display backend for window commands and output messages.
     pub(crate) screen: &'a mut dyn ScreenBackend,
+    /// Terminal for interactive prompting (None in batch mode).
+    pub(crate) terminal: Option<&'a mut dyn Terminal>,
+    /// V instructions answered A (always) during this run, keyed by
+    /// instruction address. They succeed without prompting again.
+    pub(crate) verify_always: HashSet<usize>,
 }
 
 /// Maximum allowed EX/EN recursion depth (spec section 9.8).
@@ -35,6 +43,22 @@ impl<'a> ExecutionContext<'a> {
             frame_set,
             recursion_depth: 0,
             screen,
+            terminal: None,
+            verify_always: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn with_terminal(
+        frame_set: &'a mut FrameSet,
+        screen: &'a mut dyn ScreenBackend,
+        terminal: &'a mut dyn Terminal,
+    ) -> Self {
+        Self {
+            frame_set,
+            recursion_depth: 0,
+            screen,
+            terminal: Some(terminal),
+            verify_always: HashSet::new(),
         }
     }
 

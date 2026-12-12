@@ -765,9 +765,10 @@ fn test_tab_hits_right_margin() {
 }
 
 #[test]
-fn test_v_succeeds_in_batch() {
+fn test_v_aborts_in_batch() {
+    // As in Go: V cannot prompt without a terminal, so it aborts.
     let (_, outcome) = exec("hello\n", "V/prompt/");
-    assert_eq!(outcome, ExecOutcome::Success);
+    assert_eq!(outcome, ExecOutcome::Abort);
 }
 
 #[test]

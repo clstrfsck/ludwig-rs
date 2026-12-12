@@ -6,6 +6,7 @@
 
 use anyhow::Result;
 
+use crate::compiler::compile_immediate;
 use crate::frame::{EditCommands, KeyboardMode};
 use crate::frame_set::FrameSet;
 use crate::keybind::{self, KeyAction, PromptAction};
@@ -13,7 +14,32 @@ use crate::lead_param::LeadParam;
 use crate::screen::Screen;
 use crate::terminal::Terminal;
 use crate::trail_param::TrailParam;
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyEvent, KeyEventKind};
+
+/// The characters of the keys typed at the terminal. Ends at the first key
+/// that is not a plain character (Esc, Enter, ...), which cancels the command
+/// being typed.
+struct CommandKeys<'t> {
+    terminal: &'t mut dyn Terminal,
+}
+
+impl Iterator for CommandKeys<'_> {
+    type Item = char;
+
+    fn next(&mut self) -> Option<char> {
+        loop {
+            let key = self.terminal.read_key().ok()?;
+            if key.kind == KeyEventKind::Release {
+                continue;
+            }
+            return match keybind::resolve_prompt_key(key) {
+                PromptAction::Char(ch) => Some(ch),
+                PromptAction::Ignore => continue,
+                PromptAction::Accept | PromptAction::Cancel | PromptAction::Backspace => None,
+            };
+        }
+    }
+}
 
 /// The interactive application state.
 pub struct App {
@@ -140,56 +166,21 @@ impl App {
         }
     }
 
-    /// Handle command input mode (after pressing Escape).
+    /// Compile and run one command typed after the command introducer.
+    ///
+    /// The command is read key by key straight from the terminal and runs as
+    /// soon as it is complete; its trailing parameters are prompted for when
+    /// it runs.
     fn command_input(&mut self, terminal: &mut dyn Terminal) {
-        const PROMPT: &str = "Command: ";
-        let prompt_len = PROMPT.len();
-
-        // Show prompt via buffered screen
-        self.screen.msg_rows = 1;
-        self.screen.update_message_row(terminal, PROMPT, prompt_len);
-
-        // Read command line using the keybind prompt abstraction
-        let mut input = String::new();
-
-        loop {
-            let Ok(key) = terminal.read_key() else {
-                continue;
-            };
-
-            match keybind::resolve_prompt_key(key) {
-                PromptAction::Accept => {
-                    break;
-                }
-                PromptAction::Cancel => {
-                    self.screen
-                        .clear_message(self.frame_set.current_frame(), terminal);
-                    return;
-                }
-                PromptAction::Backspace => {
-                    if !input.is_empty() {
-                        input.pop();
-                        let line = format!("{PROMPT}{input}");
-                        self.screen
-                            .update_message_row(terminal, &line, prompt_len + input.len());
-                    }
-                }
-                PromptAction::Char(ch) => {
-                    input.push(ch);
-                    let line = format!("{PROMPT}{input}");
-                    self.screen
-                        .update_message_row(terminal, &line, prompt_len + input.len());
-                }
-                PromptAction::Ignore => {}
+        let keys = CommandKeys {
+            terminal: &mut *terminal,
+        };
+        match compile_immediate(keys, self.frame_set.command_set) {
+            Ok(code) => self.execute_compiled_code(&code, terminal),
+            Err(e) => {
+                self.screen.show_message(terminal, &format!("Error: {e}"));
+                terminal.beep();
             }
-        }
-
-        // Clear prompt
-        self.screen
-            .clear_message(self.frame_set.current_frame(), terminal);
-
-        if !input.is_empty() {
-            self.execute_command_string(&input, terminal);
         }
     }
 
@@ -276,7 +267,11 @@ impl App {
         code: &crate::code::CompiledCode,
         terminal: &mut dyn Terminal,
     ) {
-        let outcome = self.frame_set.execute_with_screen(code, &mut self.screen);
+        let outcome = self.frame_set.execute_with_screen_and_terminal(
+            code,
+            &mut self.screen,
+            Some(&mut *terminal),
+        );
 
         let messages = self.screen.drain_messages();
         for msg in messages {
@@ -285,6 +280,11 @@ impl App {
 
         if self.frame_set.quit_requested {
             self.frame_set.quit_requested = false;
+            if self.frame_set.modified()
+                && let Some(path) = self.file_path.as_deref()
+            {
+                let _ = crate::save::write_with_backup(&self.frame_set.to_string(), path, 1);
+            }
             self.running = false;
         }
 

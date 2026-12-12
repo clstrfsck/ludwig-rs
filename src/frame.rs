@@ -81,6 +81,9 @@ pub struct Frame {
     pub input_file: Option<FileHandle>,
     /// Output file opened on this frame (FO / FE).
     pub output_file: Option<FileHandle>,
+    /// Last non-empty reply given to V, used when a later V gets an empty
+    /// reply (Go's `VerifyTpar`).
+    pub verify_default: Option<String>,
 }
 
 impl Default for Frame {
@@ -113,6 +116,7 @@ impl Frame {
             margin_bottom: 0,
             input_file: None,
             output_file: None,
+            verify_default: None,
         }
     }
 
@@ -136,6 +140,7 @@ impl Frame {
             margin_bottom: 0,
             input_file: None,
             output_file: None,
+            verify_default: None,
         }
     }
 }

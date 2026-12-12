@@ -501,8 +501,8 @@ impl Screen {
         terminal.flush();
     }
 
-    /// Update the message row content and position cursor at a given column.
-    /// Used by `command_input` to keep the prompt line in sync with the cell buffer.
+    /// Update the message row content and position cursor at a given column,
+    /// keeping the prompt line in sync with the cell buffer.
     pub fn update_message_row(
         &mut self,
         terminal: &mut dyn Terminal,

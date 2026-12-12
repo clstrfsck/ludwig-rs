@@ -10,8 +10,9 @@
 //! - `$name$` is replaced by the text of span or frame `name`.
 //! - `?item?` is replaced by the value of a Ludwig variable. The old command
 //!   set reserves `?`, so there it fails.
-//! - `&prompt&` asks the user for the value. Rust has no prompting yet, so it
-//!   fails, as Go does in batch mode.
+//! - `&prompt&` asks the user for the value, showing `prompt`, or the
+//!   command's own prompt when it is empty. Without a terminal it fails, as
+//!   Go does in batch mode.
 //!
 //! Parameters delimited by a backtick, `"` or `'` are used as they are.
 
@@ -21,6 +22,8 @@ use crate::code::{CmdOp, ExecOutcome};
 use crate::compiler::CommandSet;
 use crate::file_io::FileHandle;
 use crate::frame::KeyboardMode;
+use crate::keybind::{self, PromptAction};
+use crate::terminal::Terminal;
 use crate::trail_param::TrailParam;
 
 use super::ExecutionContext;
@@ -60,7 +63,7 @@ impl ExecutionContext<'_> {
     /// analysis. On error, returns the outcome the command should have:
     /// `Abort` for an unknown enquiry item, `Failure` for anything else.
     pub(crate) fn analyse_tpars<'t>(
-        &self,
+        &mut self,
         op: CmdOp,
         tpars: &'t [TrailParam],
     ) -> Result<Cow<'t, [TrailParam]>, ExecOutcome> {
@@ -78,7 +81,7 @@ impl ExecutionContext<'_> {
     /// the command's parameter list, which decides whether it may hold
     /// several lines.
     fn analyse_tpar(
-        &self,
+        &mut self,
         op: CmdOp,
         index: usize,
         tpar: &mut TrailParam,
@@ -105,7 +108,7 @@ impl ExecutionContext<'_> {
                     }
                     self.enquire(tpar)?;
                 }
-                TPD_PROMPT => return Err(ExecOutcome::Failure),
+                TPD_PROMPT => self.prompt_tpar(op, index, tpar)?,
                 _ => return Ok(()),
             }
         }
@@ -186,6 +189,39 @@ impl ExecutionContext<'_> {
             _ => None,
         }
     }
+
+    /// Replace a `&prompt&` trailing parameter with the user's reply.
+    ///
+    /// An empty prompt stands for the command's own prompt for parameter
+    /// `index` (`Span   :` for `EX`). `V` waits for one of `Y`, `N`, `A` or
+    /// `Q`; every other command reads a line. Fails without a terminal, or if
+    /// the prompt spans several lines.
+    fn prompt_tpar(
+        &mut self,
+        op: CmdOp,
+        index: usize,
+        tpar: &mut TrailParam,
+    ) -> Result<(), ExecOutcome> {
+        let Some(terminal) = self.terminal.as_deref_mut() else {
+            return Err(ExecOutcome::Failure);
+        };
+        if tpar.content.contains('\n') {
+            return Err(ExecOutcome::Failure);
+        }
+        let prompt = if tpar.content.is_empty() {
+            command_prompt(op, index)
+        } else {
+            tpar.content.as_str()
+        };
+        let reply = if op == CmdOp::Verify {
+            read_verify_reply(terminal, prompt)?.to_string()
+        } else {
+            read_line_reply(terminal, prompt)?
+        };
+        tpar.delim = TPD_NONE;
+        tpar.content = reply;
+        Ok(())
+    }
 }
 
 /// Whether a parameter could change under analysis.
@@ -226,6 +262,131 @@ fn pad_number(value: usize) -> String {
 
 fn yes_no(value: bool) -> String {
     if value { "Y" } else { "N" }.to_string()
+}
+
+/// The prompt shown when the user is asked for parameter `index` of `op`
+/// (Go's command-table prompt names).
+fn command_prompt(op: CmdOp, index: usize) -> &'static str {
+    match (op, index) {
+        (CmdOp::OpSysCommand | CmdOp::ExecuteString, _) | (CmdOp::UserKey, 1) => "Command:",
+        (CmdOp::UserKey, _) => "Key    :",
+        (CmdOp::Get, _) => "Get    :",
+        (CmdOp::Next | CmdOp::Bridge, _) => "Charset:",
+        (CmdOp::Replace, 0) => "Replace:",
+        (CmdOp::Replace, _) => "By     :",
+        (CmdOp::EqualString, _) => "Equal  :",
+        (CmdOp::EqualColumn, _) => "Column :",
+        (CmdOp::EqualMark, _) => "Mark   :",
+        (CmdOp::OvertypeText | CmdOp::InsertText | CmdOp::TypeText, _) | (CmdOp::SpanAssign, 1) => {
+            "Text   :"
+        }
+        (
+            CmdOp::SpanDefine
+            | CmdOp::SpanTransfer
+            | CmdOp::SpanCopy
+            | CmdOp::SpanCompile
+            | CmdOp::SpanJump
+            | CmdOp::SpanAssign
+            | CmdOp::SpanExecute
+            | CmdOp::SpanExecuteNoRecompile,
+            _,
+        ) => "Span   :",
+        (CmdOp::FrameKill | CmdOp::FrameEdit, _) => "Frame  :",
+        (CmdOp::FrameParameters, _) => "Param  :",
+        (
+            CmdOp::FileInput
+            | CmdOp::FileOutput
+            | CmdOp::FileEdit
+            | CmdOp::FileExecute
+            | CmdOp::FileGlobalInput
+            | CmdOp::FileGlobalOutput,
+            _,
+        ) => "File   :",
+        (CmdOp::Help, _) => "Topic  :",
+        (CmdOp::Verify, _) => "Verify ?",
+        _ => "        ",
+    }
+}
+
+/// Show `prompt` on the bottom line, ready for the reply. Returns the row used.
+fn show_prompt(terminal: &mut dyn Terminal, prompt: &str) -> u16 {
+    let row = terminal.size().height.saturating_sub(1);
+    terminal.move_cursor(0, row);
+    terminal.clear_eol();
+    terminal.write_str(prompt);
+    terminal.write_char(' ');
+    terminal.flush();
+    row
+}
+
+fn clear_prompt(terminal: &mut dyn Terminal, row: u16) {
+    terminal.move_cursor(0, row);
+    terminal.clear_eol();
+    terminal.flush();
+}
+
+/// Show `prompt` on the bottom line and read a one-line reply. Enter accepts
+/// it and Esc fails the command. The line is cleared afterwards.
+fn read_line_reply(terminal: &mut dyn Terminal, prompt: &str) -> Result<String, ExecOutcome> {
+    use crossterm::event::KeyEventKind;
+
+    let row = show_prompt(terminal, prompt);
+    let mut reply = String::new();
+    let result = loop {
+        let Ok(key) = terminal.read_key() else {
+            break Err(ExecOutcome::Failure);
+        };
+        if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        match keybind::resolve_prompt_key(key) {
+            PromptAction::Accept => break Ok(reply),
+            PromptAction::Cancel => break Err(ExecOutcome::Failure),
+            PromptAction::Backspace => {
+                if reply.pop().is_some() {
+                    show_prompt(terminal, prompt);
+                    terminal.write_str(&reply);
+                    terminal.flush();
+                }
+            }
+            PromptAction::Char(ch) => {
+                reply.push(ch);
+                terminal.write_char(ch);
+                terminal.flush();
+            }
+            PromptAction::Ignore => {}
+        }
+    };
+    clear_prompt(terminal, row);
+    result
+}
+
+/// Show `prompt` on the bottom line and wait for Y, N, A or Q (either case).
+/// Esc counts as Q; any other key beeps. The line is cleared afterwards.
+fn read_verify_reply(terminal: &mut dyn Terminal, prompt: &str) -> Result<char, ExecOutcome> {
+    use crossterm::event::{KeyCode, KeyEventKind};
+
+    let row = show_prompt(terminal, prompt);
+
+    let reply = loop {
+        let key = terminal.read_key().map_err(|_| ExecOutcome::Failure)?;
+        if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        match key.code {
+            KeyCode::Char(c) if matches!(c.to_ascii_uppercase(), 'Y' | 'N' | 'A' | 'Q') => {
+                break c.to_ascii_uppercase();
+            }
+            KeyCode::Esc => break 'Q',
+            _ => {
+                terminal.beep();
+                terminal.flush();
+            }
+        }
+    };
+
+    clear_prompt(terminal, row);
+    Ok(reply)
 }
 
 fn file_name(file: Option<&FileHandle>) -> String {

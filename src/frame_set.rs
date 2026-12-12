@@ -12,6 +12,7 @@ use crate::interpreter;
 use crate::marks::MarkId;
 use crate::screen::{BatchScreenBackend, ScreenBackend};
 use crate::span::{Span, SpanRegistry};
+use crate::terminal::Terminal;
 
 pub const DEFAULT_FRAME_NAME: &str = "LUDWIG";
 pub const COMMAND_FRAME_NAME: &str = "COMMAND";
@@ -206,7 +207,19 @@ impl FrameSet {
         code: &CompiledCode,
         screen: &mut dyn ScreenBackend,
     ) -> ExecOutcome {
-        let mut ctx = ExecutionContext::new(self, screen);
+        self.execute_with_screen_and_terminal(code, screen, None)
+    }
+
+    pub fn execute_with_screen_and_terminal(
+        &mut self,
+        code: &CompiledCode,
+        screen: &mut dyn ScreenBackend,
+        terminal: Option<&mut dyn Terminal>,
+    ) -> ExecOutcome {
+        let mut ctx = match terminal {
+            Some(t) => ExecutionContext::with_terminal(self, screen, t),
+            None => ExecutionContext::new(self, screen),
+        };
         interpreter::execute(&mut ctx, code)
     }
 

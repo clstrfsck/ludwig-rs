@@ -41,6 +41,15 @@ pub(crate) fn execute(ctx: &mut ExecutionContext, code: &CompiledCode) -> ExecOu
 fn execute_instruction(ctx: &mut ExecutionContext, instr: &Instruction) -> ExecOutcome {
     match instr {
         Instruction::SimpleCmd {
+            op: CmdOp::Verify,
+            tpars,
+            exit_handler,
+            ..
+        } => {
+            let outcome = execute_verify(ctx, instr, tpars);
+            apply_exit_handler(ctx, outcome, exit_handler.as_ref())
+        }
+        Instruction::SimpleCmd {
             op,
             lead,
             tpars,
@@ -147,6 +156,54 @@ fn unwrap_exit_level(outcome: ExecOutcome) -> ExecOutcome {
             }
         }
         other => other,
+    }
+}
+
+/// V: ask the user to confirm (Go's `CmdVerify` case in `codeInterpret`).
+///
+/// Handled here rather than in `dispatch_cmd` because Q must abort, and
+/// an A answer must stop this instruction prompting again for the rest
+/// of the run. An empty reply reuses the frame's previous reply. In batch
+/// mode (no terminal) V aborts, as in Go.
+fn execute_verify(
+    ctx: &mut ExecutionContext,
+    instr: &Instruction,
+    tpars: &[TrailParam],
+) -> ExecOutcome {
+    let key = std::ptr::from_ref(instr).addr();
+    if ctx.verify_always.contains(&key) {
+        return ExecOutcome::Success;
+    }
+    if ctx.terminal.is_none() {
+        return ExecOutcome::Abort;
+    }
+    let analysed = match ctx.analyse_tpars(CmdOp::Verify, tpars) {
+        Ok(analysed) => analysed,
+        Err(outcome) => return outcome,
+    };
+    let reply = analysed
+        .first()
+        .map(|t| t.content.trim_start().to_ascii_uppercase())
+        .unwrap_or_default();
+    let reply = if reply.is_empty() {
+        let Some(default) = ctx.current_frame().verify_default.clone() else {
+            ctx.screen
+                .output_line("No default for trailing parameter string.");
+            return ExecOutcome::Failure;
+        };
+        default
+    } else {
+        ctx.current_frame_mut().verify_default = Some(reply.clone());
+        reply
+    };
+    match reply.chars().next() {
+        Some('Y') => ExecOutcome::Success,
+        Some('A') => {
+            ctx.verify_always.insert(key);
+            ExecOutcome::Success
+        }
+        Some('Q') => ExecOutcome::Abort,
+        _ => ExecOutcome::Failure,
     }
 }
 
@@ -598,8 +655,8 @@ fn dispatch_special_cmd(
 ) -> CmdResult {
     let _ = lead;
     match op {
-        // V — Verify: always succeed in batch mode.
-        CmdOp::Verify => CmdResult::Success,
+        // V must be able to abort, so execute_instruction handles it.
+        CmdOp::Verify => unreachable!("V is handled by execute_verify"),
         // ? — InsertInvisible: not meaningful in batch mode.
         CmdOp::InsertInvisible => CmdResult::Failure(CmdFailure::NotImplemented),
         // UC — insert the command introducer character (\) as literal text.
