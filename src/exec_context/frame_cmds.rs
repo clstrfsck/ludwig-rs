@@ -177,6 +177,9 @@ impl ExecutionContext<'_> {
         let dot_col = self.frame_set.current_frame().dot().column;
 
         for dir in directives {
+            if matches!(dir, EpDirective::CmdIntroducer { .. }) && self.terminal.is_none() {
+                return CmdResult::Failure(CmdFailure::ScreenModeOnly);
+            }
             if let Err(()) = self.apply_ep_directive(dir, dot_col) {
                 return CmdResult::Failure(CmdFailure::SyntaxError);
             }

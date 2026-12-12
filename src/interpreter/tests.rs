@@ -800,25 +800,45 @@ fn test_uc_inserts_in_command_mode() {
     assert_eq!(frame_set.to_string(), "\\hello\n");
 }
 
+fn exec_with_introducer(
+    content: &str,
+    introducer: &str,
+    commands: &str,
+) -> (FrameSet, ExecOutcome) {
+    let mut frame_set = frame_set_from_str(content);
+    frame_set.command_introducer = introducer.to_string();
+    let code = compile(commands).unwrap();
+    let outcome = frame_set.execute(&code);
+    (frame_set, outcome)
+}
+
 #[test]
 fn test_uc_inserts_changed_introducer() {
-    let (frame_set, outcome) = exec("hello\n", "EP/C=!/ UC");
+    let (frame_set, outcome) = exec_with_introducer("hello\n", "!", "UC");
     assert_eq!(outcome, ExecOutcome::Success);
     assert_eq!(frame_set.to_string(), "!hello\n");
 }
 
 #[test]
 fn test_uc_fails_for_named_key_introducer() {
-    let (frame_set, outcome) = exec("hello\n", "EP/C=F1/ UC");
+    let (frame_set, outcome) = exec_with_introducer("hello\n", "F1", "UC");
     assert_eq!(outcome, ExecOutcome::Failure);
     assert_eq!(frame_set.to_string(), "hello\n");
 }
 
 #[test]
-fn test_ep_rejects_letter_introducer() {
-    let (frame_set, outcome) = exec("hello\n", "EP/C=a/ UC");
+fn test_ep_introducer_fails_in_batch_mode() {
+    let (frame_set, outcome) = exec("hello\n", "EP/C=!/");
     assert_eq!(outcome, ExecOutcome::Failure);
-    assert_eq!(frame_set.to_string(), "hello\n");
+    assert_eq!(frame_set.command_introducer, "\\");
+}
+
+#[test]
+fn test_ep_applies_settings_before_batch_introducer_failure() {
+    let (frame_set, outcome) = exec("hello\n", "EP/K=O,C=!/");
+    assert_eq!(outcome, ExecOutcome::Failure);
+    assert_eq!(frame_set.keyboard_mode, KeyboardMode::Overtype);
+    assert_eq!(frame_set.command_introducer, "\\");
 }
 
 #[test]

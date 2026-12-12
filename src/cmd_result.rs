@@ -38,6 +38,8 @@ pub enum CmdFailure {
     NoSuchSpan,
     /// UC: the command introducer is a named key, so it cannot be typed as text.
     NonprintableIntroducer,
+    /// The command needs a terminal, so it cannot run in batch mode.
+    ScreenModeOnly,
 }
 
 impl CmdFailure {
@@ -48,6 +50,7 @@ impl CmdFailure {
             CmdFailure::MarkNotDefined => Some("Mark Not Defined."),
             CmdFailure::NoSuchSpan => Some("No such span."),
             CmdFailure::NonprintableIntroducer => Some("Command Introducer is not printable"),
+            CmdFailure::ScreenModeOnly => Some("Command allowed in screen mode only."),
             _ => None,
         }
     }
