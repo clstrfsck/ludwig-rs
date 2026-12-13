@@ -1420,6 +1420,79 @@ mod tests {
             assert!(editor.global_output.is_none());
         }
 
+        #[derive(Default)]
+        struct RecordingScreen {
+            lines: Vec<String>,
+        }
+
+        impl crate::screen::ScreenBackend for RecordingScreen {
+            fn text_height(&self) -> usize {
+                24
+            }
+
+            fn handle_window_cmd(
+                &mut self,
+                _op: crate::code::CmdOp,
+                _lead: crate::lead_param::LeadParam,
+                _dot: crate::position::Position,
+                _line_count: usize,
+            ) -> Option<crate::position::Position> {
+                None
+            }
+
+            fn output_line(&mut self, msg: &str) {
+                self.lines.push(msg.to_string());
+            }
+        }
+
+        #[test]
+        fn test_fk_reports_deleted_temp_file() {
+            let tmp_dir = tempfile::tempdir().unwrap();
+            let path = tmp_dir.path().join("output.txt");
+            let mut editor = frame_set_new();
+            let mut screen = RecordingScreen::default();
+            let code = compile(&format!("FO|{}|FK", path.display())).unwrap();
+            let outcome = editor.execute_with_screen(&code, &mut screen);
+            assert_eq!(outcome, ExecOutcome::Success);
+            let temp = tmp_dir.path().join("output.txt-lw");
+            assert_eq!(
+                screen.lines,
+                [format!("Output file {} deleted.", temp.display())]
+            );
+            assert!(!temp.exists());
+            assert!(!path.exists());
+        }
+
+        #[test]
+        fn test_fgk_reports_deleted_temp_file() {
+            let tmp_dir = tempfile::tempdir().unwrap();
+            let path = tmp_dir.path().join("killed.txt");
+            let mut editor = frame_set_new();
+            let mut screen = RecordingScreen::default();
+            let code = compile(&format!("FGO|{}|FGK", path.display())).unwrap();
+            let outcome = editor.execute_with_screen(&code, &mut screen);
+            assert_eq!(outcome, ExecOutcome::Success);
+            let temp = tmp_dir.path().join("killed.txt-lw");
+            assert_eq!(
+                screen.lines,
+                [format!("Output file {} deleted.", temp.display())]
+            );
+            assert!(!temp.exists());
+            assert!(!path.exists());
+        }
+
+        #[test]
+        fn test_fk_fails_and_keeps_file_open_if_temp_cannot_be_deleted() {
+            let tmp_dir = tempfile::tempdir().unwrap();
+            let path = tmp_dir.path().join("output.txt");
+            let mut editor = frame_set_new();
+            let code = compile(&format!("FO|{}|", path.display())).unwrap();
+            assert!(editor.execute(&code).is_success());
+            std::fs::remove_file(tmp_dir.path().join("output.txt-lw")).unwrap();
+            assert!(!editor.execute(&compile("FK").unwrap()).is_success());
+            assert!(editor.current_frame().output_file.is_some());
+        }
+
         #[test]
         fn test_fgi_close_minus() {
             let tmp = write_temp("data\n");

@@ -224,9 +224,14 @@ impl App {
             self.frame_set.quit_requested = false;
             // FK in the main frame discards its output file, so nothing is
             // saved there. On failure stay open so the text is not lost.
-            match self.frame_set.close_files() {
+            match self.frame_set.close_files_with_screen(&mut self.screen) {
                 Ok(_) => self.running = false,
-                Err(e) => self.screen.show_message(terminal, &format!("{e:#}")),
+                Err(e) => {
+                    for msg in self.screen.drain_messages() {
+                        self.screen.show_message(terminal, &msg);
+                    }
+                    self.screen.show_message(terminal, &format!("{e:#}"));
+                }
             }
         }
 

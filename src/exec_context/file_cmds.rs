@@ -13,6 +13,22 @@ use super::ExecutionContext;
 use super::span_cmds::{Listing, file_name};
 
 impl ExecutionContext<'_> {
+    /// [`file_io::finalize_output`], first warning on the screen if the
+    /// target was changed on disk since it was opened, as Ludwig's
+    /// `filesys_close` does.
+    fn finalize_output(
+        &mut self,
+        fh: &mut file_io::FileHandle,
+        create_backups: bool,
+    ) -> std::io::Result<()> {
+        if let Some(msg) = file_io::changed_on_disk_warning(fh) {
+            self.screen.output_line(&msg);
+        }
+        file_io::finalize_output(fh, create_backups)
+    }
+}
+
+impl ExecutionContext<'_> {
     /// FI — File Input
     ///
     /// `FI/path/` — open a file and load its content into the current frame.
@@ -85,7 +101,7 @@ impl ExecutionContext<'_> {
                 if file_io::write_all(&mut fh, &text).is_err() {
                     return CmdResult::Failure(CmdFailure::FileOpenError);
                 }
-                if file_io::finalize_output(&mut fh, modified).is_err() {
+                if self.finalize_output(&mut fh, modified).is_err() {
                     return CmdResult::Failure(CmdFailure::FileOpenError);
                 }
 
@@ -150,7 +166,7 @@ impl ExecutionContext<'_> {
                     if file_io::write_all(&mut fh, &text).is_err() {
                         return CmdResult::Failure(CmdFailure::FileOpenError);
                     }
-                    if file_io::finalize_output(&mut fh, modified).is_err() {
+                    if self.finalize_output(&mut fh, modified).is_err() {
                         return CmdResult::Failure(CmdFailure::FileOpenError);
                     }
                 }
@@ -200,7 +216,9 @@ impl ExecutionContext<'_> {
 
     /// FK — File Kill
     ///
-    /// Deletes the per-frame output temp file without creating the real file.
+    /// Deletes the per-frame output temp file without creating the real file,
+    /// reporting the deletion. Fails, leaving the file open, if the temp file
+    /// cannot be deleted.
     ///
     /// In the main frame the output file is the file named on the command
     /// line, so `FK` followed by `Q` quits without saving it.
@@ -212,8 +230,16 @@ impl ExecutionContext<'_> {
         let Some(fh) = self.frame_set.current_frame_mut().output_file.take() else {
             return CmdResult::Failure(CmdFailure::FileNotOpen);
         };
-        file_io::delete_temp(&fh);
-        CmdResult::Success
+        match file_io::kill_output(&fh) {
+            Ok(msg) => {
+                self.screen.output_line(&msg);
+                CmdResult::Success
+            }
+            Err(_) => {
+                self.frame_set.current_frame_mut().output_file = Some(fh);
+                CmdResult::Failure(CmdFailure::FileOpenError)
+            }
+        }
     }
 
     /// FB — File Back (rewind)
@@ -297,7 +323,7 @@ impl ExecutionContext<'_> {
         let versions = out.versions;
         let purge = out.purge;
 
-        if file_io::finalize_output(&mut out, true).is_err() {
+        if self.finalize_output(&mut out, true).is_err() {
             return CmdResult::Failure(CmdFailure::FileOpenError);
         }
 
@@ -435,7 +461,7 @@ impl ExecutionContext<'_> {
 
                 let mut fh = self.frame_set.global_output.take().unwrap();
                 // Global output: no backups by default.
-                if file_io::finalize_output(&mut fh, false).is_err() {
+                if self.finalize_output(&mut fh, false).is_err() {
                     return CmdResult::Failure(CmdFailure::FileOpenError);
                 }
 
@@ -591,7 +617,9 @@ impl ExecutionContext<'_> {
 
     /// FGK — Global File Kill
     ///
-    /// Deletes the global output temp file without creating the real file.
+    /// Deletes the global output temp file without creating the real file,
+    /// reporting the deletion. Fails, leaving the file open, if the temp file
+    /// cannot be deleted.
     pub(crate) fn cmd_fglobal_kill(&mut self, lead: LeadParam) -> CmdResult {
         if !matches!(lead, LeadParam::None | LeadParam::Plus) {
             return CmdResult::Failure(CmdFailure::SyntaxError);
@@ -602,8 +630,15 @@ impl ExecutionContext<'_> {
         }
 
         let fh = self.frame_set.global_output.take().unwrap();
-        file_io::delete_temp(&fh);
-
-        CmdResult::Success
+        match file_io::kill_output(&fh) {
+            Ok(msg) => {
+                self.screen.output_line(&msg);
+                CmdResult::Success
+            }
+            Err(_) => {
+                self.frame_set.global_output = Some(fh);
+                CmdResult::Failure(CmdFailure::FileOpenError)
+            }
+        }
     }
 }

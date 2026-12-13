@@ -381,9 +381,26 @@ impl FrameSet {
     /// Returns the path and line count of each frame output file written,
     /// in frame-name order.
     ///
+    /// An output file whose target was changed on disk since it was opened
+    /// gets Ludwig's "... was modified by another process" warning before it
+    /// is replaced. Warnings go to stdout; use
+    /// [`close_files_with_screen`](Self::close_files_with_screen) to send them
+    /// elsewhere.
+    ///
     /// # Errors
     /// Returns the first failure, naming the file that could not be saved.
     pub fn close_files(&mut self) -> anyhow::Result<Vec<(PathBuf, usize)>> {
+        self.close_files_with_screen(&mut BatchScreenBackend)
+    }
+
+    /// [`close_files`](Self::close_files), sending warnings to `screen`.
+    ///
+    /// # Errors
+    /// As for [`close_files`](Self::close_files).
+    pub fn close_files_with_screen(
+        &mut self,
+        screen: &mut dyn ScreenBackend,
+    ) -> anyhow::Result<Vec<(PathBuf, usize)>> {
         let mut errors: Vec<anyhow::Error> = Vec::new();
         let mut saved = Vec::new();
 
@@ -401,6 +418,9 @@ impl FrameSet {
                 file_io::delete_temp(&fh);
                 continue;
             }
+            if let Some(msg) = file_io::changed_on_disk_warning(&fh) {
+                screen.output_line(&msg);
+            }
             let text = frame.text();
             let result = file_io::write_all(&mut fh, &text)
                 .and_then(|()| file_io::finalize_output(&mut fh, true));
@@ -411,10 +431,13 @@ impl FrameSet {
         }
 
         self.global_input = None;
-        if let Some(mut fh) = self.global_output.take()
-            && let Err(e) = file_io::finalize_output(&mut fh, true)
-        {
-            errors.push(save_error(e, &fh.path));
+        if let Some(mut fh) = self.global_output.take() {
+            if let Some(msg) = file_io::changed_on_disk_warning(&fh) {
+                screen.output_line(&msg);
+            }
+            if let Err(e) = file_io::finalize_output(&mut fh, true) {
+                errors.push(save_error(e, &fh.path));
+            }
         }
 
         match errors.into_iter().next() {

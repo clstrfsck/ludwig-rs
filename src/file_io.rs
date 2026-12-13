@@ -4,6 +4,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 const TAB_WIDTH: usize = 8;
 
@@ -83,6 +84,11 @@ pub struct FileHandle {
     /// replaces, or `0o666` less the umask for a new file. `None` for input
     /// files and on platforms without Unix permissions.
     pub mode: Option<u32>,
+    /// Modification time of `path` when an output file was opened, or `None`
+    /// if it did not exist (always `None` for input files). Checked by
+    /// [`changed_on_disk_warning`] before the file is replaced, as Ludwig
+    /// does with `previous_file_id`.
+    pub opened_mtime: Option<SystemTime>,
 }
 
 impl fmt::Debug for FileHandle {
@@ -96,6 +102,7 @@ impl fmt::Debug for FileHandle {
             .field("versions", &self.versions)
             .field("purge", &self.purge)
             .field("mode", &self.mode.map(|m| format!("{m:o}")))
+            .field("opened_mtime", &self.opened_mtime)
             .finish_non_exhaustive()
     }
 }
@@ -114,6 +121,7 @@ pub(crate) fn open_input(path: &Path) -> io::Result<FileHandle> {
         versions: 1,
         purge: false,
         mode: None,
+        opened_mtime: None,
     })
 }
 
@@ -132,6 +140,7 @@ pub(crate) fn open_output(
         i += 1;
     }
 
+    let opened_mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
     let (file, mode) = create_temp(&temp_path, path)?;
     Ok(FileHandle {
         path: path.to_path_buf(),
@@ -144,6 +153,7 @@ pub(crate) fn open_output(
         versions,
         purge,
         mode,
+        opened_mtime,
     })
 }
 
@@ -285,6 +295,19 @@ pub(crate) fn finalize_output(handle: &mut FileHandle, create_backups: bool) -> 
     Ok(())
 }
 
+/// Warning for an output file whose target changed on disk since it was opened.
+///
+/// Mirrors Ludwig's check in `filesys_close`: if `path` exists and its
+/// modification time differs from the one recorded when the output was opened
+/// (none if the file did not exist then), someone else changed it while it was
+/// being edited. Call this before [`finalize_output`], which replaces the file.
+/// Returns `None` if the file is missing or its time cannot be read.
+pub(crate) fn changed_on_disk_warning(handle: &FileHandle) -> Option<String> {
+    let current = fs::metadata(&handle.path).and_then(|m| m.modified()).ok()?;
+    (handle.opened_mtime != Some(current))
+        .then(|| format!("{} was modified by another process", handle.path.display()))
+}
+
 /// Prune old backups of `path`, then rename `path` to the next backup, as
 /// Ludwig does.
 ///
@@ -360,11 +383,29 @@ fn list_backups(path: &Path) -> Vec<(u64, PathBuf)> {
         .collect()
 }
 
-/// Delete the temp file without renaming it (used by FK / FGK / error paths).
+/// Delete the temp file without renaming it, ignoring failure (used when an
+/// unmodified or abandoned output file is closed).
 pub(crate) fn delete_temp(handle: &FileHandle) {
     if let Some(ref tp) = handle.temp_path {
         let _ = fs::remove_file(tp);
     }
+}
+
+/// Delete an output file's temp file, leaving `path` untouched, as `FK` and
+/// `FGK` do.
+///
+/// Returns Ludwig's "Output file ... deleted." message, which names the temp
+/// file.
+///
+/// # Errors
+/// Fails if the handle has no temp file or it cannot be deleted.
+pub(crate) fn kill_output(handle: &FileHandle) -> io::Result<String> {
+    let temp_path = handle
+        .temp_path
+        .as_ref()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not an output file"))?;
+    fs::remove_file(temp_path)?;
+    Ok(format!("Output file {} deleted.", temp_path.display()))
 }
 
 /// Rewind the reader to the beginning of the file.
@@ -659,6 +700,79 @@ mod tests {
             assert_names(&dir, &["f", "f~1"]);
             assert_eq!(read(&dir.join("f~1")), "one\n");
             assert_eq!(read(&f), "new\n");
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    mod changed_on_disk {
+        use super::super::{changed_on_disk_warning, delete_temp, open_output};
+        use std::fs;
+        use std::path::{Path, PathBuf};
+        use std::time::{Duration, SystemTime};
+
+        fn scratch_dir(name: &str) -> PathBuf {
+            let dir =
+                std::env::temp_dir().join(format!("ludwig-changed-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        fn set_mtime(path: &Path, secs: u64) {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+                .unwrap();
+        }
+
+        #[test]
+        fn untouched_file_gives_no_warning() {
+            let dir = scratch_dir("untouched");
+            let f = dir.join("f");
+            fs::write(&f, "old").unwrap();
+            let fh = open_output(&f, false, 1, false).unwrap();
+            assert_eq!(changed_on_disk_warning(&fh), None);
+            delete_temp(&fh);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn rewritten_file_gives_warning() {
+            let dir = scratch_dir("rewritten");
+            let f = dir.join("f");
+            fs::write(&f, "old").unwrap();
+            set_mtime(&f, 1_000_000);
+            let fh = open_output(&f, false, 1, false).unwrap();
+            fs::write(&f, "theirs").unwrap();
+            set_mtime(&f, 2_000_000);
+            assert_eq!(
+                changed_on_disk_warning(&fh),
+                Some(format!("{} was modified by another process", f.display()))
+            );
+            delete_temp(&fh);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn file_created_after_open_gives_warning() {
+            let dir = scratch_dir("created");
+            let f = dir.join("f");
+            let fh = open_output(&f, false, 1, false).unwrap();
+            fs::write(&f, "theirs").unwrap();
+            assert!(changed_on_disk_warning(&fh).is_some());
+            delete_temp(&fh);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn missing_file_gives_no_warning() {
+            let dir = scratch_dir("missing");
+            let f = dir.join("f");
+            let fh = open_output(&f, false, 1, false).unwrap();
+            assert_eq!(changed_on_disk_warning(&fh), None);
+            delete_temp(&fh);
             fs::remove_dir_all(&dir).unwrap();
         }
     }
