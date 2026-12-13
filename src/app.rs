@@ -222,12 +222,12 @@ impl App {
 
         if self.frame_set.quit_requested {
             self.frame_set.quit_requested = false;
-            if self.frame_set.modified()
-                && let Some(path) = self.file_path.as_deref()
-            {
-                let _ = crate::save::write_with_backup(&self.frame_set.to_string(), path, 1);
+            // FK in the main frame discards its output file, so nothing is
+            // saved there. On failure stay open so the text is not lost.
+            match self.frame_set.close_files() {
+                Ok(_) => self.running = false,
+                Err(e) => self.screen.show_message(terminal, &format!("{e:#}")),
             }
-            self.running = false;
         }
 
         if self.frame_set.suspend_requested {

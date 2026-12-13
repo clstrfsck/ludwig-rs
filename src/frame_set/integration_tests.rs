@@ -1247,6 +1247,37 @@ mod tests {
             assert!(editor.current_frame().output_file.is_none());
         }
 
+        #[test]
+        fn test_fk_in_main_frame_discards_command_line_file() {
+            let tmp_dir = tempfile::tempdir().unwrap();
+            let path = tmp_dir.path().join("main.txt");
+            let mut editor = frame_set_new();
+            editor.open_main_output(&path).unwrap();
+            let outcome = editor.execute(&compile("I/data/FK").unwrap());
+            assert_eq!(outcome, ExecOutcome::Success);
+            assert!(editor.current_frame().output_file.is_none());
+            assert!(editor.close_files().unwrap().is_empty());
+            assert!(!path.exists());
+            // Nothing is left to kill the second time.
+            assert!(!editor.execute(&compile("FK").unwrap()).is_success());
+        }
+
+        #[test]
+        fn test_fo_in_main_frame_fails_with_command_line_file_open() {
+            let tmp_dir = tempfile::tempdir().unwrap();
+            let main_path = tmp_dir.path().join("main.txt");
+            let other = tmp_dir.path().join("other.txt");
+            let mut editor = frame_set_new();
+            editor.open_main_output(&main_path).unwrap();
+            let cmd = format!("FO|{}|", other.to_str().unwrap());
+            assert!(!editor.execute(&compile(&cmd).unwrap()).is_success());
+            assert_eq!(
+                editor.frame_output_path(crate::frame_set::DEFAULT_FRAME_NAME),
+                Some(main_path.as_path())
+            );
+            assert!(!other.exists());
+        }
+
         // ---- FB — File Back (rewind) ----
 
         #[test]
@@ -1412,5 +1443,98 @@ mod tests {
             let written = fs::read_to_string(&out_path).unwrap();
             assert_eq!(written, "written content\n");
         }
+    }
+
+    // ---- close_files (quit / batch exit) ----
+
+    fn attach_output(fs: &mut FrameSet, path: &std::path::Path) -> std::path::PathBuf {
+        let fh = crate::file_io::open_output(path, false, 1, false).unwrap();
+        let temp = fh.temp_path.clone().unwrap();
+        fs.current_frame_mut().output_file = Some(fh);
+        temp
+    }
+
+    #[test]
+    fn close_files_saves_modified_main_frame_to_command_line_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.txt");
+        let (mut fs, outcome) = exec("hello\n", "I/x/");
+        assert_eq!(outcome, ExecOutcome::Success);
+        fs.open_main_output(&path).unwrap();
+        let saved = fs.close_files().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].0, path);
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("xhello")
+        );
+    }
+
+    #[test]
+    fn close_files_skips_unmodified_main_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.txt");
+        let mut fs = frame_set_from_str("hello\n");
+        fs.open_main_output(&path).unwrap();
+        assert!(fs.close_files().unwrap().is_empty());
+        assert!(!path.exists());
+        // The temp file is gone too.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn close_files_writes_modified_frame_output_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("frame.txt");
+        let (mut fs, _) = exec("abc\n", "I/x/");
+        let temp = attach_output(&mut fs, &out);
+        let saved = fs.close_files().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].0, out);
+        assert!(std::fs::read_to_string(&out).unwrap().starts_with("xabc"));
+        assert!(!temp.exists());
+    }
+
+    #[test]
+    fn close_files_deletes_temp_for_unmodified_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("frame.txt");
+        let mut fs = frame_set_from_str("abc\n");
+        let temp = attach_output(&mut fs, &out);
+        assert!(temp.exists());
+        assert!(fs.close_files().unwrap().is_empty());
+        assert!(!out.exists());
+        assert!(!temp.exists());
+    }
+
+    #[test]
+    fn open_main_output_reports_missing_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("missing").join("out.txt");
+        let mut fs = frame_set_from_str("abc\n");
+        let err = fs.open_main_output(&bad).unwrap_err();
+        assert!(format!("{err:#}").contains("Failed to open"));
+        assert!(format!("{err:#}").contains("missing"));
+        assert!(fs.current_frame().output_file.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn close_files_reports_failure_but_closes_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.txt");
+        let global = dir.path().join("global.txt");
+        let (mut fs, _) = exec("abc\n", "I/x/");
+        let temp = attach_output(&mut fs, &out);
+        // Pull the temp file out from under the editor so the rename fails.
+        std::fs::remove_file(&temp).unwrap();
+        let mut fh = crate::file_io::open_output(&global, false, 1, false).unwrap();
+        crate::file_io::write_all(&mut fh, "g\n").unwrap();
+        fs.global_output = Some(fh);
+        let err = fs.close_files().unwrap_err();
+        assert!(format!("{err:#}").contains("Failed to save"));
+        assert!(format!("{err:#}").contains("out.txt"));
+        assert_eq!(std::fs::read_to_string(&global).unwrap(), "g\n");
     }
 }

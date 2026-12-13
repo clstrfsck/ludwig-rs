@@ -79,6 +79,10 @@ pub struct FileHandle {
     pub versions: usize,
     /// If true, purge oldest backups beyond `versions`.
     pub purge: bool,
+    /// Permission bits the file gets when it is saved: those of the file it
+    /// replaces, or `0o666` less the umask for a new file. `None` for input
+    /// files and on platforms without Unix permissions.
+    pub mode: Option<u32>,
 }
 
 impl fmt::Debug for FileHandle {
@@ -91,6 +95,7 @@ impl fmt::Debug for FileHandle {
             .field("entab", &self.entab)
             .field("versions", &self.versions)
             .field("purge", &self.purge)
+            .field("mode", &self.mode.map(|m| format!("{m:o}")))
             .finish_non_exhaustive()
     }
 }
@@ -108,6 +113,7 @@ pub(crate) fn open_input(path: &Path) -> io::Result<FileHandle> {
         entab: false,
         versions: 1,
         purge: false,
+        mode: None,
     })
 }
 
@@ -126,7 +132,7 @@ pub(crate) fn open_output(
         i += 1;
     }
 
-    let file = fs::File::create(&temp_path)?;
+    let (file, mode) = create_temp(&temp_path, path)?;
     Ok(FileHandle {
         path: path.to_path_buf(),
         temp_path: Some(temp_path),
@@ -137,6 +143,7 @@ pub(crate) fn open_output(
         entab,
         versions,
         purge,
+        mode,
     })
 }
 
@@ -251,10 +258,11 @@ pub(crate) fn entab_line(line: &str) -> String {
     result
 }
 
-/// Flush, create backups if requested, then rename temp → real path.
+/// Flush, back up the file being replaced if requested, then rename temp → real path.
 ///
-/// `create_backups`: if true and `handle.versions > 0` and the real path exists,
-/// rotate existing backups up (e.g. `path~1` → `path~2`) and rename `path` → `path~1`.
+/// `create_backups`: if true, old backups are pruned and the file being
+/// replaced is renamed to the next backup, as Ludwig does (see
+/// `back_up_existing`), before the temp file is renamed onto it.
 pub(crate) fn finalize_output(handle: &mut FileHandle, create_backups: bool) -> io::Result<()> {
     // Flush and close the writer.
     if let Some(mut w) = handle.writer.take() {
@@ -266,40 +274,90 @@ pub(crate) fn finalize_output(handle: &mut FileHandle, create_backups: bool) -> 
         return Ok(());
     };
 
-    // Create backup copies if requested.
-    if create_backups && handle.versions > 0 && handle.path.exists() {
-        // Shift existing backups up: path~(N-1) → path~N, ..., path~1 → path~2
-        for i in (1..handle.versions).rev() {
-            let from = backup_path(&handle.path, i);
-            let to = backup_path(&handle.path, i + 1);
-            if from.exists() {
-                let _ = fs::rename(&from, &to);
-            }
-        }
-
-        // Purge any extra backups beyond the version limit.
-        if handle.purge {
-            let mut n = handle.versions + 1;
-            loop {
-                let p = backup_path(&handle.path, n);
-                if p.exists() {
-                    let _ = fs::remove_file(&p);
-                    n += 1;
-                } else {
-                    break;
-                }
-            }
-        }
-
-        // Rename the current real file to path~1.
-        let backup1 = backup_path(&handle.path, 1);
-        let _ = fs::rename(&handle.path, &backup1);
+    if create_backups {
+        back_up_existing(&handle.path, handle.versions, handle.purge);
     }
 
     // Rename temp → real path.
+    apply_mode(&temp_path, handle.mode);
     fs::rename(&temp_path, &handle.path)?;
 
     Ok(())
+}
+
+/// Prune old backups of `path`, then rename `path` to the next backup, as
+/// Ludwig does.
+///
+/// Backups are named `path~N`. Existing backups are never renumbered: the new
+/// one is numbered one more than the highest backup left after pruning.
+///
+/// - With `purge`, only the newest `versions - 1` backups are kept.
+/// - Without `purge`, the oldest backup is deleted if there are already
+///   `versions` or more.
+///
+/// `path` is then backed up if `versions` is not zero, or if `purge` is off
+/// and a backup was found. Failures are ignored, as in Ludwig: a backup that
+/// cannot be made does not stop the save.
+fn back_up_existing(path: &Path, versions: usize, purge: bool) {
+    let mut backups = list_backups(path);
+    backups.sort_unstable_by_key(|b| std::cmp::Reverse(b.0)); // newest first
+
+    let max_vnum = if purge {
+        let keep = versions.saturating_sub(1);
+        for (_, p) in backups.iter().skip(keep) {
+            let _ = fs::remove_file(p);
+        }
+        if keep > 0 {
+            backups.first().map_or(0, |b| b.0)
+        } else {
+            0
+        }
+    } else {
+        if backups.len() >= versions
+            && let Some((_, oldest)) = backups.last()
+        {
+            let _ = fs::remove_file(oldest);
+        }
+        backups.first().map_or(0, |b| b.0)
+    };
+
+    if (versions != 0 || (!purge && max_vnum != 0))
+        && path.exists()
+        && let Some(next) = max_vnum.checked_add(1)
+    {
+        let _ = fs::rename(path, backup_path(path, next));
+    }
+}
+
+/// Find the backups of `path` in its directory: entries named `NAME~DIGITS`,
+/// where `NAME` is the file name of `path`.
+///
+/// Unlike Ludwig's `sscanf`, the suffix must be all digits, so names such as
+/// `NAME~+2` or `NAME~1.bak` are left alone. A directory that cannot be read
+/// has no backups.
+fn list_backups(path: &Path) -> Vec<(u64, PathBuf)> {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return Vec::new();
+    };
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let prefix = format!("{name}~");
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let file_name = e.file_name();
+            let suffix = file_name.to_str()?.strip_prefix(&prefix)?;
+            if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some((suffix.parse().ok()?, e.path()))
+        })
+        .collect()
 }
 
 /// Delete the temp file without renaming it (used by FK / FGK / error paths).
@@ -321,9 +379,62 @@ pub(crate) fn rewind(handle: &mut FileHandle) -> io::Result<()> {
     Ok(())
 }
 
+/// Create the temp file for an output file and work out the mode `path` should
+/// get when it is saved.
+///
+/// As in the Pascal and Go versions, the mode is that of the file being
+/// replaced, or `0o666` less the umask for a new file, and the temp file is
+/// readable only by its owner while it is written. Setuid, setgid and sticky
+/// bits are not kept, as in the Go version.
+#[cfg(unix)]
+fn create_temp(temp_path: &Path, path: &Path) -> io::Result<(fs::File, Option<u32>)> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    // Creating with 0o666 lets the kernel apply the umask, which gives the
+    // mode for a new file without having to read the umask itself.
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o666)
+        .open(temp_path)?;
+    let new_file_mode = file.metadata()?.permissions().mode() & 0o777;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+
+    let mode = fs::metadata(path)
+        .ok()
+        .filter(fs::Metadata::is_file)
+        .map_or(new_file_mode, |m| m.permissions().mode() & 0o777);
+    Ok((file, Some(mode)))
+}
+
+#[cfg(not(unix))]
+fn create_temp(temp_path: &Path, _path: &Path) -> io::Result<(fs::File, Option<u32>)> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(temp_path)?;
+    Ok((file, None))
+}
+
+/// Give the temp file its final mode just before it is renamed. As in the
+/// Pascal and Go versions, a failure here does not stop the save.
+#[cfg(unix)]
+fn apply_mode(temp_path: &Path, mode: Option<u32>) {
+    use std::os::unix::fs::PermissionsExt;
+
+    if let Some(mode) = mode {
+        let _ = fs::set_permissions(temp_path, fs::Permissions::from_mode(mode));
+    }
+}
+
+#[cfg(not(unix))]
+fn apply_mode(_temp_path: &Path, _mode: Option<u32>) {}
+
 /// Build the path for backup version `n` (e.g. `path~1`, `path~2`).
-fn backup_path(path: &Path, n: usize) -> PathBuf {
-    PathBuf::from(format!("{}~{}", path.to_string_lossy(), n))
+fn backup_path(path: &Path, n: u64) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(format!("~{n}"));
+    PathBuf::from(s)
 }
 
 #[cfg(test)]
@@ -359,5 +470,196 @@ mod tests {
         assert_eq!(read_text_lines(b"ab\n  "), ["ab", ""]);
         assert_eq!(read_text_lines(b"ab\n\x01"), ["ab"]);
         assert!(read_text_lines(b"").is_empty());
+    }
+
+    #[cfg(unix)]
+    mod modes {
+        use super::super::{delete_temp, finalize_output, open_output, write_all};
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::{Path, PathBuf};
+
+        fn scratch_dir(name: &str) -> PathBuf {
+            let dir =
+                std::env::temp_dir().join(format!("ludwig-mode-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        fn mode_of(path: &Path) -> u32 {
+            fs::metadata(path).unwrap().permissions().mode() & 0o7777
+        }
+
+        #[test]
+        fn saving_keeps_the_mode_of_the_replaced_file() {
+            let dir = scratch_dir("keep");
+            let path = dir.join("script.sh");
+            fs::write(&path, "old\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+            let mut fh = open_output(&path, false, 0, false).unwrap();
+            write_all(&mut fh, "new\n").unwrap();
+            finalize_output(&mut fh, false).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+            assert_eq!(mode_of(&path), 0o750);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn new_file_gets_the_default_mode() {
+            let dir = scratch_dir("new");
+            let reference = dir.join("reference");
+            fs::File::create(&reference).unwrap(); // 0o666 less the umask
+            let path = dir.join("new.txt");
+            let mut fh = open_output(&path, false, 0, false).unwrap();
+            finalize_output(&mut fh, false).unwrap();
+            assert_eq!(mode_of(&path), mode_of(&reference));
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn temp_file_is_private_while_open() {
+            let dir = scratch_dir("private");
+            let path = dir.join("f.txt");
+            fs::write(&path, "x\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+            let fh = open_output(&path, false, 0, false).unwrap();
+            assert_eq!(mode_of(fh.temp_path.as_ref().unwrap()), 0o600);
+            delete_temp(&fh);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    mod backups {
+        use super::super::{finalize_output, open_output, write_all};
+        use std::fs;
+        use std::path::{Path, PathBuf};
+
+        fn scratch_dir(name: &str) -> PathBuf {
+            let dir =
+                std::env::temp_dir().join(format!("ludwig-backup-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        fn assert_names(dir: &Path, expected: &[&str]) {
+            let mut names: Vec<String> = fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            let mut expected: Vec<String> = expected.iter().map(|s| (*s).to_string()).collect();
+            expected.sort();
+            assert_eq!(names, expected);
+        }
+
+        fn save(path: &Path, text: &str, versions: usize, purge: bool) {
+            let mut fh = open_output(path, false, versions, purge).unwrap();
+            write_all(&mut fh, text).unwrap();
+            finalize_output(&mut fh, true).unwrap();
+        }
+
+        fn read(path: &Path) -> String {
+            fs::read_to_string(path).unwrap()
+        }
+
+        #[test]
+        fn one_version_keeps_numbering_up() {
+            let dir = scratch_dir("one");
+            let f = dir.join("f");
+            save(&f, "1\n", 1, false);
+            assert_names(&dir, &["f"]);
+            save(&f, "2\n", 1, false);
+            assert_names(&dir, &["f", "f~1"]);
+            assert_eq!(read(&dir.join("f~1")), "1\n");
+            save(&f, "3\n", 1, false);
+            assert_names(&dir, &["f", "f~2"]);
+            assert_eq!(read(&dir.join("f~2")), "2\n");
+            assert_eq!(read(&f), "3\n");
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn purge_keeps_the_newest_and_ignores_other_names() {
+            let dir = scratch_dir("purge");
+            let f = dir.join("f");
+            for (name, text) in [
+                ("f", "old\n"),
+                ("f~1", "a\n"),
+                ("f~3", "c\n"),
+                ("f~10", "j\n"),
+                ("f~x", ""),
+                ("f~+2", ""),
+                ("f~1.bak", ""),
+                ("g~1", ""),
+            ] {
+                fs::write(dir.join(name), text).unwrap();
+            }
+            save(&f, "new\n", 2, true);
+            assert_names(
+                &dir,
+                &["f", "f~10", "f~11", "f~x", "f~+2", "f~1.bak", "g~1"],
+            );
+            assert_eq!(read(&dir.join("f~10")), "j\n");
+            assert_eq!(read(&dir.join("f~11")), "old\n");
+            assert_eq!(read(&f), "new\n");
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn purge_with_one_version_restarts_at_one() {
+            let dir = scratch_dir("purge1");
+            let f = dir.join("f");
+            for name in ["f", "f~4", "f~7"] {
+                fs::write(dir.join(name), "old\n").unwrap();
+            }
+            save(&f, "new\n", 1, true);
+            assert_names(&dir, &["f", "f~1"]);
+            assert_eq!(read(&dir.join("f~1")), "old\n");
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn zero_versions_backs_up_only_after_an_older_backup() {
+            let dir = scratch_dir("zero");
+            let f = dir.join("f");
+            fs::write(&f, "old\n").unwrap();
+            save(&f, "1\n", 0, false);
+            assert_names(&dir, &["f"]);
+            fs::write(dir.join("f~3"), "three\n").unwrap();
+            save(&f, "2\n", 0, false);
+            assert_names(&dir, &["f", "f~4"]);
+            assert_eq!(read(&dir.join("f~4")), "1\n");
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn purge_with_zero_versions_removes_all_backups() {
+            let dir = scratch_dir("purge0");
+            let f = dir.join("f");
+            for name in ["f", "f~1", "f~2"] {
+                fs::write(dir.join(name), "old\n").unwrap();
+            }
+            save(&f, "new\n", 0, true);
+            assert_names(&dir, &["f"]);
+            assert_eq!(read(&f), "new\n");
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn no_backup_processing_when_not_requested() {
+            let dir = scratch_dir("off");
+            let f = dir.join("f");
+            fs::write(&f, "old\n").unwrap();
+            fs::write(dir.join("f~1"), "one\n").unwrap();
+            let mut fh = open_output(&f, false, 2, true).unwrap();
+            write_all(&mut fh, "new\n").unwrap();
+            finalize_output(&mut fh, false).unwrap();
+            assert_names(&dir, &["f", "f~1"]);
+            assert_eq!(read(&dir.join("f~1")), "one\n");
+            assert_eq!(read(&f), "new\n");
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }

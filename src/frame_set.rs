@@ -2,11 +2,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use crate::code::{CompiledCode, ExecOutcome};
 use crate::compiler::{CommandSet, compile_for};
 use crate::exec_context::ExecutionContext;
-use crate::file_io::FileHandle;
+use crate::file_io::{self, FileHandle};
 use crate::frame::{Frame, FrameOptions, FrameRegistry, KeyboardMode, default_tab_stops};
 use crate::interpreter;
 use crate::keybind::DEFAULT_COMMAND_INTRODUCER;
@@ -74,9 +76,6 @@ pub struct FrameSet {
     pub user_key_bindings: HashMap<String, CompiledCode>,
     /// Command names recognised when compiling command strings.
     pub command_set: CommandSet,
-    /// The file named on the command line, which the main frame is written
-    /// back to on exit.
-    pub main_output_path: Option<std::path::PathBuf>,
     /// Key name that starts a command in interactive mode (EP `C=`): a
     /// single punctuation character or a named key such as `"F1"`.
     pub command_introducer: String,
@@ -120,7 +119,6 @@ impl FrameSet {
             subprocess_requested: false,
             user_key_bindings: HashMap::new(),
             command_set: CommandSet::default(),
-            main_output_path: None,
             command_introducer: DEFAULT_COMMAND_INTRODUCER.to_string(),
         }
     }
@@ -327,16 +325,14 @@ impl FrameSet {
 
     /// Path of the output file for frame `name`, if any.
     ///
-    /// Unless it has an output file of its own, the main frame reports the
-    /// file named on the command line.
+    /// The file named on the command line is the main frame's output file
+    /// (see [`open_main_output`](Self::open_main_output)).
     #[must_use]
     pub fn frame_output_path(&self, name: &str) -> Option<&std::path::Path> {
-        let frame = self.get_frame(name)?;
-        match &frame.output_file {
-            Some(fh) => Some(fh.path.as_path()),
-            None if normalise(name) == DEFAULT_FRAME_NAME => self.main_output_path.as_deref(),
-            None => None,
-        }
+        self.get_frame(name)?
+            .output_file
+            .as_ref()
+            .map(|fh| fh.path.as_path())
     }
 
     /// Whether frame `name` has been modified.
@@ -344,6 +340,87 @@ impl FrameSet {
     pub fn frame_modified(&self, name: &str) -> bool {
         self.get_frame(name)
             .is_some_and(|f| f.get_mark(MarkId::Modified).is_some())
+    }
+
+    /// Open `path` as the main frame's output file.
+    ///
+    /// Mirrors Ludwig's start-up handling of the file named on the command
+    /// line: output goes to a temp file beside `path`, which
+    /// [`close_files`](Self::close_files) renames into place if the main
+    /// frame was modified, and which `FK` discards.
+    ///
+    /// # Errors
+    /// Returns an error naming `path` if the temp file cannot be created.
+    pub fn open_main_output(&mut self, path: &Path) -> anyhow::Result<()> {
+        let fh = file_io::open_output(path, false, 1, false).map_err(|e| {
+            anyhow::Error::new(e).context(format!("Failed to open {}", path.display()))
+        })?;
+        let Some(main) = self.frames.get_mut(DEFAULT_FRAME_NAME) else {
+            file_io::delete_temp(&fh);
+            anyhow::bail!("main frame missing");
+        };
+        if let Some(old) = main.output_file.replace(fh) {
+            file_io::delete_temp(&old);
+        }
+        Ok(())
+    }
+
+    /// Close every open file before the editor exits.
+    ///
+    /// Mirrors Ludwig's `quit_close_files`:
+    /// - every frame's input file is closed;
+    /// - a modified frame's output file (for the main frame, the file named
+    ///   on the command line) receives the frame's text and is renamed into
+    ///   place; an unmodified frame's temp file is deleted;
+    /// - the global input file is closed and the global output file is
+    ///   renamed into place.
+    ///
+    /// Every file is attempted even if an earlier one fails, so one bad path
+    /// does not lose the others.
+    ///
+    /// Returns the path and line count of each frame output file written,
+    /// in frame-name order.
+    ///
+    /// # Errors
+    /// Returns the first failure, naming the file that could not be saved.
+    pub fn close_files(&mut self) -> anyhow::Result<Vec<(PathBuf, usize)>> {
+        let mut errors: Vec<anyhow::Error> = Vec::new();
+        let mut saved = Vec::new();
+
+        let mut names = self.frame_names();
+        names.sort();
+        for name in names {
+            let Some(frame) = self.frames.get_mut(&name) else {
+                continue;
+            };
+            frame.input_file = None;
+            let Some(mut fh) = frame.output_file.take() else {
+                continue;
+            };
+            if frame.get_mark(MarkId::Modified).is_none() {
+                file_io::delete_temp(&fh);
+                continue;
+            }
+            let text = frame.text();
+            let result = file_io::write_all(&mut fh, &text)
+                .and_then(|()| file_io::finalize_output(&mut fh, true));
+            match result {
+                Ok(()) => saved.push((fh.path.clone(), text.lines().count())),
+                Err(e) => errors.push(save_error(e, &fh.path)),
+            }
+        }
+
+        self.global_input = None;
+        if let Some(mut fh) = self.global_output.take()
+            && let Err(e) = file_io::finalize_output(&mut fh, true)
+        {
+            errors.push(save_error(e, &fh.path));
+        }
+
+        match errors.into_iter().next() {
+            Some(e) => Err(e),
+            None => Ok(saved),
+        }
     }
 
     /// Allocate two fresh `SpanBound` mark IDs. IDs are monotone and never reused.
@@ -361,6 +438,11 @@ impl FrameSet {
 
 fn normalise(s: &str) -> String {
     s.to_uppercase()
+}
+
+/// Wrap an I/O error with the name of the file that could not be saved.
+fn save_error(e: io::Error, path: &Path) -> anyhow::Error {
+    anyhow::Error::new(e).context(format!("Failed to save {}", path.display()))
 }
 
 impl fmt::Display for FrameSet {

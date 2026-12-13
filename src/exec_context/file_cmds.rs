@@ -201,23 +201,18 @@ impl ExecutionContext<'_> {
     /// FK — File Kill
     ///
     /// Deletes the per-frame output temp file without creating the real file.
+    ///
+    /// In the main frame the output file is the file named on the command
+    /// line, so `FK` followed by `Q` quits without saving it.
     pub(crate) fn cmd_file_kill(&mut self, lead: LeadParam) -> CmdResult {
         if !matches!(lead, LeadParam::None | LeadParam::Plus) {
             return CmdResult::Failure(CmdFailure::SyntaxError);
         }
 
-        if self.frame_set.current_frame().output_file.is_none() {
+        let Some(fh) = self.frame_set.current_frame_mut().output_file.take() else {
             return CmdResult::Failure(CmdFailure::FileNotOpen);
-        }
-
-        let fh = self
-            .frame_set
-            .current_frame_mut()
-            .output_file
-            .take()
-            .unwrap();
+        };
         file_io::delete_temp(&fh);
-
         CmdResult::Success
     }
 

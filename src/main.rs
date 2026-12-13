@@ -4,7 +4,6 @@ use std::io::{self, IsTerminal, Read};
 
 use ludwig::app::App;
 use ludwig::frame_set::FrameSet;
-use ludwig::save::write_with_backup;
 use ludwig::screen::Screen;
 use ludwig::terminal::{CrosstermTerminal, Terminal};
 use ludwig::{CommandSet, ExecOutcome, compile_for, read_text_lines};
@@ -96,7 +95,12 @@ fn run_interactive(maybe_path: Option<String>, command_set: CommandSet) {
 
     let mut frame_set = FrameSet::from_str(&file_contents);
     frame_set.command_set = command_set;
-    frame_set.main_output_path = maybe_path.as_ref().map(std::path::PathBuf::from);
+    if let Some(path) = maybe_path.as_ref()
+        && let Err(e) = frame_set.open_main_output(std::path::Path::new(path))
+    {
+        eprintln!("{e:#}");
+        std::process::exit(1);
+    }
     let mut terminal = CrosstermTerminal::new();
     let screen = Screen::new(terminal.size());
     let mut app = App::new(frame_set, screen, maybe_path);
@@ -164,7 +168,12 @@ fn run_batch(maybe_path: Option<&String>, command_set: CommandSet) {
 
     let mut frame_set = FrameSet::from_str(&file_contents);
     frame_set.command_set = command_set;
-    frame_set.main_output_path = maybe_path.map(std::path::PathBuf::from);
+    if let Some(path) = maybe_path
+        && let Err(e) = frame_set.open_main_output(std::path::Path::new(path))
+    {
+        eprintln!("{e:#}");
+        std::process::exit(1);
+    }
     let outcome = frame_set.execute(&code);
 
     let failed = !matches!(
@@ -178,20 +187,20 @@ fn run_batch(maybe_path: Option<&String>, command_set: CommandSet) {
     for line in output {
         println!("{line}");
     }
-    if !matches!(outcome, ExecOutcome::Abort)
-        && frame_set.modified()
-        && let Some(path) = maybe_path.as_ref()
-    {
-        let contents = frame_set.to_string();
-        match write_with_backup(&contents, path, 1) {
-            Ok(line_count) => {
-                println!(
-                    "{path} created ({line_count} line{} written).",
-                    if line_count == 1 { "" } else { "s" }
-                );
+    // On abort nothing is closed, so output temp files are left unrenamed.
+    if !matches!(outcome, ExecOutcome::Abort) {
+        match frame_set.close_files() {
+            Ok(saved) => {
+                for (path, line_count) in saved {
+                    println!(
+                        "{} created ({line_count} line{} written).",
+                        path.display(),
+                        if line_count == 1 { "" } else { "s" }
+                    );
+                }
             }
             Err(e) => {
-                eprintln!("Failed to save {path}: {e}");
+                eprintln!("{e:#}");
                 std::process::exit(1);
             }
         }

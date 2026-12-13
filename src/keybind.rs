@@ -49,6 +49,7 @@ pub fn resolve_key(key: KeyEvent, introducer: &str) -> KeyAction {
             KeyCode::Char('d') => cmd("D"),
             KeyCode::Char('e') => cmd("WE"),
             KeyCode::Char('f') => cmd("WF"),
+            KeyCode::Char('i') => cmd("ZT"),
             KeyCode::Char('k') => cmd("K"),
             KeyCode::Char('l') => cmd("L"),
             KeyCode::Char('n') => cmd("WN"),
@@ -71,7 +72,8 @@ pub fn resolve_key(key: KeyEvent, introducer: &str) -> KeyAction {
         KeyCode::Backspace => cmd("ZZ"),
         KeyCode::Delete => cmd("D"),
         KeyCode::Enter => cmd("ZC"),
-        KeyCode::Tab => cmd("ZT"), // TODO: proper tab handling
+        KeyCode::Tab => cmd("ZT"),
+        KeyCode::BackTab => cmd("ZB"),
         KeyCode::Home => cmd(">ZL"),
         KeyCode::End => cmd(">ZR"),
         KeyCode::PageUp => cmd("WB"),
@@ -233,11 +235,30 @@ mod tests {
         assert_eq!(resolve(key(KeyCode::Char('a'))), KeyAction::InsertChar('a'));
     }
 
+    #[test]
+    fn test_tab_keys() {
+        assert_eq!(
+            resolve(key(KeyCode::Tab)),
+            KeyAction::Command("ZT".to_string())
+        );
+        // crossterm reports Shift-Tab as BackTab with the SHIFT modifier.
+        assert_eq!(
+            resolve(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+            KeyAction::Command("ZB".to_string())
+        );
+        assert_eq!(
+            resolve(key(KeyCode::BackTab)),
+            KeyAction::Command("ZB".to_string())
+        );
+        assert!(crate::compiler::compile("ZB").is_ok());
+    }
+
     const CTRL_COMMANDS: &[(char, &str)] = &[
         ('b', "WB"),
         ('d', "D"),
         ('e', "WE"),
         ('f', "WF"),
+        ('i', "ZT"),
         ('k', "K"),
         ('l', "L"),
         ('n', "WN"),
