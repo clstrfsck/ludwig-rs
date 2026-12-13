@@ -15,6 +15,7 @@ pub use predicate::PredicateCommands;
 pub use search::SearchCommands;
 pub use word::WordCommands;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::RangeBounds;
@@ -261,6 +262,23 @@ impl Frame {
     /// FIXME: Come up with a better way of copying bits of rope around.
     pub fn text(&self) -> String {
         self.rope.to_string()
+    }
+
+    /// Iterate over the frame's lines, without their line breaks.
+    ///
+    /// The empty line after a final line break is not included, so `"a\nb\n"`
+    /// and `"a\nb"` both yield `a`, `b`, and an empty frame yields nothing.
+    /// These are the lines Ludwig writes when it saves the frame.
+    pub fn text_lines(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let len = self.rope.len_chars();
+        let mut count = self.rope.len_lines();
+        if len == 0 || matches!(self.rope.char(len - 1), '\n' | '\r') {
+            count -= 1;
+        }
+        self.rope
+            .lines()
+            .take(count)
+            .map(|line| without_line_break(line.into()))
     }
 
     /// Make `pos` real text by adding lines and padding its line with spaces.
@@ -665,6 +683,23 @@ impl FrameRegistry {
         names.sort_unstable();
         names
     }
+}
+
+/// Remove one trailing line break (`\n`, `\r\n` or `\r`) from `line`.
+fn without_line_break(line: Cow<'_, str>) -> Cow<'_, str> {
+    match line {
+        Cow::Borrowed(s) => Cow::Borrowed(strip_line_break(s)),
+        Cow::Owned(mut s) => {
+            let len = strip_line_break(&s).len();
+            s.truncate(len);
+            Cow::Owned(s)
+        }
+    }
+}
+
+fn strip_line_break(s: &str) -> &str {
+    let s = s.strip_suffix('\n').unwrap_or(s);
+    s.strip_suffix('\r').unwrap_or(s)
 }
 
 #[cfg(test)]

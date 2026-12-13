@@ -421,11 +421,10 @@ impl FrameSet {
             if let Some(msg) = file_io::changed_on_disk_warning(&fh) {
                 screen.output_line(&msg);
             }
-            let text = frame.text();
-            let result = file_io::write_all(&mut fh, &text)
-                .and_then(|()| file_io::finalize_output(&mut fh, true));
+            let result = file_io::write_lines(&mut fh, frame.text_lines())
+                .and_then(|count| file_io::finalize_output(&mut fh, true).map(|()| count));
             match result {
-                Ok(()) => saved.push((fh.path.clone(), text.lines().count())),
+                Ok(count) => saved.push((fh.path.clone(), count)),
                 Err(e) => errors.push(save_error(e, &fh.path)),
             }
         }

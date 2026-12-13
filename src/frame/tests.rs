@@ -2388,3 +2388,39 @@ fn eop_word_delete_leaves_no_trailing_space() {
     assert_eq!(f.to_string(), "abc\n\n\njkl\n");
     assert_eq!(removed, "def\nghi");
 }
+
+mod text_lines {
+    use super::super::Frame;
+    use ropey::Rope;
+
+    fn lines_of(text: &str) -> Vec<String> {
+        let mut frame = Frame::new("t");
+        frame.rope = Rope::from_str(text);
+        frame.text_lines().map(|line| line.into_owned()).collect()
+    }
+
+    #[test]
+    fn empty_frame_has_no_lines() {
+        assert!(lines_of("").is_empty());
+    }
+
+    #[test]
+    fn final_line_break_adds_no_line() {
+        assert_eq!(lines_of("a\nb\n"), ["a", "b"]);
+    }
+
+    #[test]
+    fn last_line_without_a_break_is_kept() {
+        assert_eq!(lines_of("a\nb"), ["a", "b"]);
+    }
+
+    #[test]
+    fn blank_last_line_is_kept() {
+        assert_eq!(lines_of("a\n\n"), ["a", ""]);
+    }
+
+    #[test]
+    fn crlf_and_cr_breaks_are_removed() {
+        assert_eq!(lines_of("a\r\nb\rc\n"), ["a", "b", "c"]);
+    }
+}

@@ -1188,10 +1188,10 @@ mod tests {
             let cmd = format!("I/hello world/FO|{path}|-FO||");
             let (_, outcome) = exec_empty(&cmd);
             assert_eq!(outcome, ExecOutcome::Success);
-            // `I/hello world/` inserts without a trailing newline, so the file
-            // should contain exactly what the frame rope holds.
+            // Text typed onto the null line has no line break in the frame,
+            // but every saved line ends with one.
             let written = fs::read_to_string(path).unwrap();
-            assert_eq!(written, "hello world");
+            assert_eq!(written, "hello world\n");
         }
 
         #[test]
@@ -1603,11 +1603,21 @@ mod tests {
         // Pull the temp file out from under the editor so the rename fails.
         std::fs::remove_file(&temp).unwrap();
         let mut fh = crate::file_io::open_output(&global, false, 1, false).unwrap();
-        crate::file_io::write_all(&mut fh, "g\n").unwrap();
+        crate::file_io::write_lines(&mut fh, ["g"]).unwrap();
         fs.global_output = Some(fh);
         let err = fs.close_files().unwrap_err();
         assert!(format!("{err:#}").contains("Failed to save"));
         assert!(format!("{err:#}").contains("out.txt"));
         assert_eq!(std::fs::read_to_string(&global).unwrap(), "g\n");
+    }
+
+    #[test]
+    fn text_typed_on_the_null_line_is_saved_with_a_newline() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.txt");
+        let (mut fs, _) = exec("", "I/insert/");
+        attach_output(&mut fs, &out);
+        fs.close_files().unwrap();
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "insert\n");
     }
 }

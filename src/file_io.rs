@@ -216,30 +216,32 @@ pub(crate) fn read_lines(handle: &mut FileHandle, n: usize) -> Vec<String> {
     result
 }
 
-/// Write all text to the output file.
-pub(crate) fn write_all(handle: &mut FileHandle, text: &str) -> io::Result<()> {
-    if let Some(ref mut writer) = handle.writer {
-        writer.write_all(text.as_bytes())?;
-    }
-    Ok(())
-}
-
-/// Write a slice of lines to the output file, appending `\n` to each.
+/// Write lines to the output file, ending each one with `\n`.
 ///
-/// If `handle.entab` is set, converts leading 8-space runs to tabs.
-pub(crate) fn write_lines(handle: &mut FileHandle, lines: &[String]) -> io::Result<()> {
-    if let Some(ref mut writer) = handle.writer {
-        for line in lines {
-            let out = if handle.entab {
-                entab_line(line)
-            } else {
-                line.clone()
-            };
-            writer.write_all(out.as_bytes())?;
-            writer.write_all(b"\n")?;
+/// The lines must not contain their own line breaks. If `handle.entab` is set,
+/// leading runs of 8 spaces are converted to tabs. Returns the number of lines
+/// written.
+pub(crate) fn write_lines<I>(handle: &mut FileHandle, lines: I) -> io::Result<usize>
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
+    let entab = handle.entab;
+    let Some(writer) = handle.writer.as_mut() else {
+        return Ok(0);
+    };
+    let mut count = 0;
+    for line in lines {
+        let line = line.as_ref();
+        if entab {
+            writer.write_all(entab_line(line).as_bytes())?;
+        } else {
+            writer.write_all(line.as_bytes())?;
         }
+        writer.write_all(b"\n")?;
+        count += 1;
     }
-    Ok(())
+    Ok(count)
 }
 
 /// Convert leading runs of 8 spaces to tab characters.
@@ -515,7 +517,7 @@ mod tests {
 
     #[cfg(unix)]
     mod modes {
-        use super::super::{delete_temp, finalize_output, open_output, write_all};
+        use super::super::{delete_temp, finalize_output, open_output, write_lines};
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
         use std::path::{Path, PathBuf};
@@ -539,7 +541,7 @@ mod tests {
             fs::write(&path, "old\n").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
             let mut fh = open_output(&path, false, 0, false).unwrap();
-            write_all(&mut fh, "new\n").unwrap();
+            write_lines(&mut fh, ["new"]).unwrap();
             finalize_output(&mut fh, false).unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
             assert_eq!(mode_of(&path), 0o750);
@@ -572,7 +574,7 @@ mod tests {
     }
 
     mod backups {
-        use super::super::{finalize_output, open_output, write_all};
+        use super::super::{finalize_output, open_output, write_lines};
         use std::fs;
         use std::path::{Path, PathBuf};
 
@@ -597,7 +599,7 @@ mod tests {
 
         fn save(path: &Path, text: &str, versions: usize, purge: bool) {
             let mut fh = open_output(path, false, versions, purge).unwrap();
-            write_all(&mut fh, text).unwrap();
+            write_lines(&mut fh, text.split_terminator('\n')).unwrap();
             finalize_output(&mut fh, true).unwrap();
         }
 
@@ -695,12 +697,53 @@ mod tests {
             fs::write(&f, "old\n").unwrap();
             fs::write(dir.join("f~1"), "one\n").unwrap();
             let mut fh = open_output(&f, false, 2, true).unwrap();
-            write_all(&mut fh, "new\n").unwrap();
+            write_lines(&mut fh, ["new"]).unwrap();
             finalize_output(&mut fh, false).unwrap();
             assert_names(&dir, &["f", "f~1"]);
             assert_eq!(read(&dir.join("f~1")), "one\n");
             assert_eq!(read(&f), "new\n");
             fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    mod writing {
+        use super::super::{finalize_output, open_output, write_lines};
+        use std::fs;
+
+        fn saved(lines: &[&str], entab: bool) -> (usize, String) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("f.txt");
+            let mut fh = open_output(&path, false, 0, false).unwrap();
+            fh.entab = entab;
+            let count = write_lines(&mut fh, lines).unwrap();
+            finalize_output(&mut fh, false).unwrap();
+            (count, fs::read_to_string(&path).unwrap())
+        }
+
+        #[test]
+        fn every_line_ends_with_a_newline() {
+            assert_eq!(saved(&["a", "b"], false), (2, "a\nb\n".into()));
+        }
+
+        #[test]
+        fn blank_last_line_is_kept() {
+            assert_eq!(saved(&["a", ""], false), (2, "a\n\n".into()));
+        }
+
+        #[test]
+        fn no_lines_gives_an_empty_file() {
+            assert_eq!(saved(&[], false), (0, String::new()));
+        }
+
+        #[test]
+        fn entab_converts_leading_spaces() {
+            let lines = ["        x", "          y", "   z  w"];
+            assert_eq!(saved(&lines, true), (3, "\tx\n\t  y\n   z  w\n".into()));
+        }
+
+        #[test]
+        fn spaces_are_kept_without_entab() {
+            assert_eq!(saved(&["        x"], false), (1, "        x\n".into()));
         }
     }
 

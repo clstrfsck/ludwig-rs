@@ -83,8 +83,7 @@ impl ExecutionContext<'_> {
                     return CmdResult::Failure(CmdFailure::FileNotOpen);
                 }
 
-                // Collect frame content and modified flag before taking the handle.
-                let text = self.frame_set.current_frame().text();
+                // Collect the modified flag before taking the handle.
                 let modified = self
                     .frame_set
                     .current_frame()
@@ -98,7 +97,9 @@ impl ExecutionContext<'_> {
                     .take()
                     .unwrap();
 
-                if file_io::write_all(&mut fh, &text).is_err() {
+                if file_io::write_lines(&mut fh, self.frame_set.current_frame().text_lines())
+                    .is_err()
+                {
                     return CmdResult::Failure(CmdFailure::FileOpenError);
                 }
                 if self.finalize_output(&mut fh, modified).is_err() {
@@ -150,7 +151,6 @@ impl ExecutionContext<'_> {
 
                 // Finalize output if open.
                 if has_output {
-                    let text = self.frame_set.current_frame().text();
                     let modified = self
                         .frame_set
                         .current_frame()
@@ -163,7 +163,9 @@ impl ExecutionContext<'_> {
                         .take()
                         .unwrap();
 
-                    if file_io::write_all(&mut fh, &text).is_err() {
+                    if file_io::write_lines(&mut fh, self.frame_set.current_frame().text_lines())
+                        .is_err()
+                    {
                         return CmdResult::Failure(CmdFailure::FileOpenError);
                     }
                     if self.finalize_output(&mut fh, modified).is_err() {
@@ -304,8 +306,7 @@ impl ExecutionContext<'_> {
             return CmdResult::Success;
         }
 
-        // Collect frame text, then take the output handle.
-        let text = self.frame_set.current_frame().text();
+        // Take the output handle.
         let mut out = self
             .frame_set
             .current_frame_mut()
@@ -313,7 +314,7 @@ impl ExecutionContext<'_> {
             .take()
             .unwrap();
 
-        if file_io::write_all(&mut out, &text).is_err() {
+        if file_io::write_lines(&mut out, self.frame_set.current_frame().text_lines()).is_err() {
             return CmdResult::Failure(CmdFailure::FileOpenError);
         }
 
@@ -561,24 +562,15 @@ impl ExecutionContext<'_> {
             (dot_line + count).min(content_lines)
         };
 
-        // Collect lines to write.
-        let mut lines = Vec::new();
-        for line_idx in dot_line..end_line {
-            let content = self
-                .frame_set
-                .current_frame()
-                .line_content(line_idx)
-                .map(|s| {
-                    let s = s.to_string();
-                    s.trim_end_matches('\n').trim_end_matches('\r').to_string()
-                })
-                .unwrap_or_default();
-            lines.push(content);
-        }
-
         // Write lines.
         let mut fh = self.frame_set.global_output.take().unwrap();
-        if file_io::write_lines(&mut fh, &lines).is_err() {
+        let lines = self
+            .frame_set
+            .current_frame()
+            .text_lines()
+            .skip(dot_line)
+            .take(end_line.saturating_sub(dot_line));
+        if file_io::write_lines(&mut fh, lines).is_err() {
             self.frame_set.global_output = Some(fh);
             return CmdResult::Failure(CmdFailure::FileOpenError);
         }
