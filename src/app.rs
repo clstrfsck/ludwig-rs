@@ -6,11 +6,14 @@
 
 use anyhow::Result;
 
+use crate::cmd_result::CmdResult;
 use crate::compiler::compile_immediate;
 use crate::frame::{EditCommands, KeyboardMode};
 use crate::frame_set::FrameSet;
 use crate::keybind::{self, KeyAction, PromptAction};
 use crate::lead_param::LeadParam;
+use crate::marks::MarkId;
+use crate::position::Position;
 use crate::screen::Screen;
 use crate::terminal::Terminal;
 use crate::trail_param::TrailParam;
@@ -50,6 +53,10 @@ pub struct App {
     // Wrapping waits for the next typed character, because a typed space is
     // consumed by the wrap rather than inserted.
     wrap_pending: bool,
+    // Where the current run of typed text began. As in Ludwig, a run of typed
+    // keys is one edit, so the Equals mark stays at its start; any other key,
+    // or a wrap onto a new line, ends the run.
+    typing_run_start: Option<Position>,
 }
 
 impl App {
@@ -61,6 +68,7 @@ impl App {
             file_path,
             running: true,
             wrap_pending: false,
+            typing_run_start: None,
         }
     }
 
@@ -85,6 +93,7 @@ impl App {
             // Check user-defined key bindings (UK command) first.
             if self.dispatch_user_key(key, terminal) {
                 self.wrap_pending = false;
+                self.typing_run_start = None;
                 continue;
             }
 
@@ -103,9 +112,10 @@ impl App {
             .clear_message(self.frame_set.current_frame(), terminal);
 
         let wrap_pending = std::mem::take(&mut self.wrap_pending);
+        let typing_run_start = self.typing_run_start.take();
         match action {
             KeyAction::InsertChar(ch) => {
-                self.handle_insert_char(ch, wrap_pending);
+                self.handle_insert_char(ch, wrap_pending, typing_run_start);
             }
             KeyAction::Command(cmd_str) => {
                 self.execute_command_string(&cmd_str, terminal);
@@ -132,22 +142,34 @@ impl App {
     }
 
     /// Handle inserting a character in insert or overtype mode.
-    fn handle_insert_char(&mut self, ch: char, wrap_pending: bool) {
+    ///
+    /// `run_start` is where the run of typed text this key continues began, if
+    /// any. The Equals mark is left there, so the whole run reads as one edit.
+    fn handle_insert_char(&mut self, ch: char, wrap_pending: bool, run_start: Option<Position>) {
         let keyboard_mode = self.frame_set.keyboard_mode;
         if matches!(keyboard_mode, KeyboardMode::Command) {
             return;
         }
         let frame = self.frame_set.current_frame_mut();
-        if wrap_pending && frame.wrap_at_right_margin(ch) {
+        let line_before = frame.dot().line;
+        let consumed = wrap_pending && frame.wrap_at_right_margin(ch);
+        let run_start = run_start.filter(|_| frame.dot().line == line_before);
+        if consumed {
             return;
         }
+        let start = run_start.unwrap_or_else(|| frame.dot());
         let tpar = TrailParam::from_str(&ch.to_string());
-        if matches!(keyboard_mode, KeyboardMode::Insert) {
-            frame.cmd_insert_text(LeadParam::None, &tpar);
+        let result = if matches!(keyboard_mode, KeyboardMode::Insert) {
+            frame.cmd_insert_text(LeadParam::None, &tpar)
         } else {
-            frame.cmd_overtype_text(LeadParam::None, &tpar);
+            frame.cmd_overtype_text(LeadParam::None, &tpar)
+        };
+        if !matches!(result, CmdResult::Success) {
+            return;
         }
+        frame.set_mark_at(MarkId::Equals, start);
         self.wrap_pending = frame.options.auto_wrap && frame.dot().column == frame.right_margin;
+        self.typing_run_start = Some(start);
     }
 
     /// Compile and execute a Ludwig command string through the interpreter.
@@ -280,5 +302,56 @@ impl App {
         terminal.init().ok();
         self.screen.invalidate();
         self.screen.redraw(self.frame_set.current_frame(), terminal);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terminal::MockTerminal;
+
+    fn app(text: &str, mode: KeyboardMode) -> (App, MockTerminal) {
+        let terminal = MockTerminal::new(80, 24);
+        let mut frame_set = FrameSet::from_str(text);
+        frame_set.keyboard_mode = mode;
+        let screen = Screen::new(terminal.size());
+        (App::new(frame_set, screen, None), terminal)
+    }
+
+    fn type_keys(app: &mut App, terminal: &mut MockTerminal, keys: &str) {
+        for ch in keys.chars() {
+            app.handle_action(KeyAction::InsertChar(ch), terminal);
+        }
+    }
+
+    fn equals(app: &App) -> Option<Position> {
+        app.frame_set.current_frame().get_mark(MarkId::Equals)
+    }
+
+    #[test]
+    fn equals_mark_stays_at_the_start_of_typed_text() {
+        let (mut app, mut terminal) = app("package main\n", KeyboardMode::Insert);
+        type_keys(&mut app, &mut terminal, "xyz");
+        assert_eq!(equals(&app), Some(Position::new(0, 0)));
+        app.execute_command_string("=D", &mut terminal);
+        assert_eq!(app.frame_set.current_frame().text(), "package main\n");
+    }
+
+    #[test]
+    fn equals_mark_stays_at_the_start_of_overtyped_text() {
+        let (mut app, mut terminal) = app("package main\n", KeyboardMode::Overtype);
+        type_keys(&mut app, &mut terminal, "xyz");
+        assert_eq!(app.frame_set.current_frame().text(), "xyzkage main\n");
+        assert_eq!(equals(&app), Some(Position::new(0, 0)));
+    }
+
+    #[test]
+    fn another_key_starts_a_new_run() {
+        let (mut app, mut terminal) = app("package main\n", KeyboardMode::Insert);
+        type_keys(&mut app, &mut terminal, "ab");
+        app.handle_action(KeyAction::Ignore, &mut terminal);
+        type_keys(&mut app, &mut terminal, "cd");
+        assert_eq!(app.frame_set.current_frame().text(), "abcdpackage main\n");
+        assert_eq!(equals(&app), Some(Position::new(0, 2)));
     }
 }
